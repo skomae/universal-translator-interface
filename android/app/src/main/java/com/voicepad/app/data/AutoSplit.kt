@@ -35,6 +35,36 @@ enum class AutoSplit(val label: String, val badge: String?, val silenceSeconds: 
         return false
     }
 
+    /**
+     * How much of the wait for the next split is left, so the app can show it
+     * draining: 1 while the clock is just started (speech just stopped, or the
+     * note just began), 0 the moment the split is due. Positions are in samples
+     * at [rate]; the same arguments as [shouldSplit].
+     *
+     * Null when this mode has no running timer, or when nothing has been said in
+     * the note yet, because then no split can happen however long the silence.
+     */
+    fun waitLeft(noteStart: Int, now: Int, lastVoiceAt: Int?, rate: Int): Float? {
+        if (lastVoiceAt == null) return null
+        val total: Int
+        val elapsed: Int
+        when {
+            silenceSeconds != null -> {
+                // The pause since the last word counts up to the split.
+                total = silenceSeconds * rate
+                elapsed = now - lastVoiceAt
+            }
+            everyMinutes != null -> {
+                // The note's age counts up to the interval; after it, the bar stays
+                // empty until the next pause (the split comes at the first pause).
+                total = everyMinutes * 60 * rate
+                elapsed = now - noteStart
+            }
+            else -> return null
+        }
+        return ((total - elapsed).toFloat() / total).coerceIn(0f, 1f)
+    }
+
     /** …or regardless, if nobody has paused for a minute past the interval. */
     private fun overdue(noteStart: Int, now: Int, rate: Int): Boolean =
         now - noteStart >= (everyMinutes!! * 60 + GRACE_SECONDS) * rate
