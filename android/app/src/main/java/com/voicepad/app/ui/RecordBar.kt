@@ -207,21 +207,31 @@ private fun RecordButtonWithMarker(
     inner: Dp,
     wait: Float?,
 ) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    // The marker is drawn under the button rather than laid out under it: stacked in a
+    // column it made the whole bar taller, which pushed the split button and the level
+    // meter down with it. Drawn this way the row keeps exactly the height it had.
+    Box {
         RecordButton(controller, state, level, button, inner)
-        AutoSplitMarker(wait, recordingColor(state), width = button * 0.72f)
+        AutoSplitMarker(
+            wait,
+            recordingColor(state),
+            width = button * 0.72f,
+            modifier = Modifier.align(Alignment.BottomCenter).offset(y = MarkerGap + MarkerHeight),
+        )
     }
 }
+
+private val MarkerGap = 5.dp
+private val MarkerHeight = 3.dp
 
 /**
  * A thin bar under the record button that drains as the auto-split wait runs out
  * and fills again when the next word restarts it, so the next automatic note is
- * never a surprise. While no timer is running it draws nothing (the space stays
- * reserved, so the button doesn't move when a recording starts).
+ * never a surprise. While no timer is running it draws nothing at all.
  */
 @Composable
-private fun AutoSplitMarker(wait: Float?, color: Color, width: Dp) {
-    Box(Modifier.padding(top = 5.dp).width(width).height(3.dp)) {
+private fun AutoSplitMarker(wait: Float?, color: Color, width: Dp, modifier: Modifier = Modifier) {
+    Box(modifier.width(width).height(MarkerHeight)) {
         if (wait != null) {
             Box(
                 Modifier
