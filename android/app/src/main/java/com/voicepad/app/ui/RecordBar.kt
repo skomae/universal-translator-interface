@@ -135,13 +135,9 @@ fun RecordBar(controller: RecordingController, state: RecordingController.UiStat
                     }
                     RecordButtonWithMarker(controller, state, level, button, inner, splitWait)
                     // Split: tap for a new note now; drag up or long-press for auto-split.
-                    // Sits on the same baseline as the level meter, so the scissors and the
-                    // bars read as one row of controls either side of the button.
-                    SplitButton(
-                        controller,
-                        state,
-                        Modifier.align(Alignment.Bottom).offset(y = if (compact) 4.dp else 6.dp),
-                    )
+                    // Centred on the same line as the button and the level meter, so the
+                    // scissors read as one row of controls either side of the button.
+                    SplitButton(controller, state, Modifier)
                 }
                 Text(
                     statusText(state, terse = compact),

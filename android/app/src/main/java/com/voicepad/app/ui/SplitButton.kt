@@ -267,7 +267,9 @@ fun SplitButton(controller: RecordingController, state: RecordingController.UiSt
     AutoSplitMenu(controller, state, modifier) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.width(72.dp).clip(RoundedCornerShape(12.dp)).padding(top = 6.dp),
+            // The word under the scissors is as tall as the top padding, so the scissors
+            // themselves sit on the bar's centre line rather than half a word above it.
+            modifier = Modifier.width(72.dp).clip(RoundedCornerShape(12.dp)).padding(top = 16.dp),
         ) {
             val tint = if (state.isRecording) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline
             SplitIcon(state, tint)
