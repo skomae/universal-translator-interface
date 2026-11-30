@@ -80,6 +80,10 @@ import com.voicepad.app.data.Revision
 import com.voicepad.app.llm.Guidance
 import com.voicepad.app.llm.LlmChoice
 import com.voicepad.app.transcription.EngineChoice
+import com.voicepad.app.transcription.FinalPass
+import com.voicepad.app.transcription.FinalPassCheck
+import com.voicepad.app.transcription.FinalPassMode
+import com.voicepad.app.transcription.Qwen3AsrEngine
 import java.util.Date
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.filled.Check
@@ -193,6 +197,67 @@ fun HistorySheet(
             }
         }
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+/**
+ * Final pass (as on the Mac): a second, more accurate model re-transcribes each
+ * finished note before it's copied or typed.
+ */
+@Composable
+private fun FinalPassSection(finalPass: FinalPass) {
+    val state by finalPass.state.collectAsStateWithLifecycle()
+    Text("Final pass", style = MaterialTheme.typography.titleSmall)
+    Text(
+        "When a note finishes, ${Qwen3AsrEngine.DISPLAY_NAME} transcribes the whole recording again — more " +
+            "accurate, and it understands Mandarin and English mixed in one sentence — and that text is " +
+            "copied and typed instead of the live words. The live text stays in the note's history, and is " +
+            "used if the final pass takes over ${FinalPass.TIMEOUT_MS / 1000} seconds or looks wrong. Notes " +
+            "over ${FinalPassCheck.MAX_SECONDS.toInt()} seconds keep their live text. Never runs in Battery " +
+            "Saver. The model is a one-time ${Qwen3AsrEngine.APPROXIMATE_SIZE} and needs about 1 GB of memory " +
+            "while turned on.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(Modifier.height(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FinalPassMode.entries.forEach { mode ->
+            FilterChip(
+                selected = state.mode == mode,
+                onClick = { finalPass.setMode(mode) },
+                label = { Text(mode.label) },
+            )
+        }
+    }
+    if (state.mode != FinalPassMode.OFF) {
+        when (val status = state.status) {
+            FinalPass.Status.Idle -> Unit
+            is FinalPass.Status.Loading -> Column {
+                Text(if (status.downloading) "Downloading ${Qwen3AsrEngine.DISPLAY_NAME}…" else "Loading ${Qwen3AsrEngine.DISPLAY_NAME}…")
+                Spacer(Modifier.height(6.dp))
+                if (status.downloading) {
+                    LinearProgressIndicator(progress = { status.progress.toFloat() }, modifier = Modifier.fillMaxWidth())
+                } else {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            }
+            FinalPass.Status.Ready -> {
+                val paused = finalPass.pausedReason()
+                Text(
+                    paused ?: if (state.polishing.isNotEmpty()) "Polishing…" else "Ready",
+                    color = if (paused == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                state.lastResult?.let {
+                    Text("Last note: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            is FinalPass.Status.Failed -> Column {
+                Text("Failed to load ${Qwen3AsrEngine.DISPLAY_NAME}", color = MaterialTheme.colorScheme.error)
+                Text(status.message, style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(6.dp))
+                Button(onClick = finalPass::retry) { Text("Retry") }
+            }
+        }
     }
 }
 
@@ -562,6 +627,8 @@ fun SettingsSheet(
                     Button(onClick = controller::loadEngine) { Text("Retry") }
                 }
             }
+            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            FinalPassSection(controller.finalPass)
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

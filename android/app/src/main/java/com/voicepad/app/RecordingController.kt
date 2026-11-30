@@ -48,6 +48,7 @@ import com.voicepad.app.transcription.ChunkPlanner
 import com.voicepad.app.transcription.ChunkPlanner.Span
 import com.voicepad.app.transcription.EngineChoice
 import com.voicepad.app.transcription.EnglishTranslator
+import com.voicepad.app.transcription.FinalPass
 import com.voicepad.app.transcription.LanguageTags
 import com.voicepad.app.transcription.ModelManager
 import com.voicepad.app.transcription.SherpaEngine
@@ -300,6 +301,8 @@ class RecordingController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val recorder = AudioRecorder()
     private val models = ModelManager(context)
+    /** Qwen3-ASR re-transcribing each finished note before it's copied (Settings > Final pass). */
+    val finalPass = FinalPass(context, models, scope)
     private val engineMutex = Mutex()
     private val inputs = AudioInputs(context)
     private val keyboard = createKeyboardSink(context)
@@ -790,6 +793,7 @@ class RecordingController(
         translationTried.clear()
         processTranslations()
         if (engine == null && loadJob?.isActive != true) loadEngine() else processQueue()
+        finalPass.prepare()
     }
 
     fun toggle() {
@@ -939,6 +943,8 @@ class RecordingController(
                     it.copy(status = TranscriptionStatus.FAILED, lastError = error, partialText = text.ifBlank { null })
                 }
             }
+            // The final pass's text, when it's better, replaces the live one before it's copied.
+            if (error == null && s.speakers == null) applyFinalPass(noteId, text, duration)
             // Every finished part is copied: after Stop, a manual split or an auto-split.
             if (error == null) copyWhenDone(noteId)
             // The words that just left the live view keep their rewrite on the note.
@@ -948,6 +954,39 @@ class RecordingController(
             s.detector?.release()
             unmarkFinishing(s)
             processQueue()
+        }
+    }
+
+    /**
+     * Re-transcribes a just-finished note with the final-pass model (Qwen3-ASR);
+     * its text, with the user's dictionary applied, becomes the current
+     * revision after the live one, which stays in the history. Keeps the live
+     * text when the final pass is off, paused, not ready, too slow, or its
+     * text looks wrong. Skipped with speaker labels, which it can't produce.
+     */
+    private suspend fun applyFinalPass(noteId: String, live: String, seconds: Double) {
+        if (!finalPass.isActive) return
+        val note = store.note(noteId) ?: return
+        val file = store.audioFile(note)?.takeIf { it.exists() && it.extension == "wav" } ?: return
+        val outcome = finalPass.polish(noteId, seconds, live) {
+            withContext(Dispatchers.IO) {
+                val samples = WavFile.read(file)
+                if (note.backgroundVoices) AudioLevel.normalize(samples) else samples
+            }
+        }
+        when (outcome) {
+            is FinalPass.Outcome.Polished -> {
+                val result = outcome.transcript
+                val text = vocabulary.correct(result.text)
+                store.update(noteId) {
+                    val language = result.language ?: it.revisions.lastOrNull()?.language
+                    it.withTranscription(text, RevisionSource.RETRANSCRIPTION, result.engine, language)
+                }
+                // The live translation belonged to the live text.
+                processTranslations()
+            }
+            FinalPass.Outcome.NotReady -> toast("Final pass still loading — used the live text")
+            is FinalPass.Outcome.Kept -> Unit
         }
     }
 

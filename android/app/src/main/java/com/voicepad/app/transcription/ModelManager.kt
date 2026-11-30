@@ -16,12 +16,19 @@ import java.net.URL
 class ModelManager(private val context: Context) {
     private val modelsDir = File(context.filesDir, "models").apply { mkdirs() }
 
-    fun directory(choice: EngineChoice) = File(modelsDir, choice.archive)
+    fun directory(choice: EngineChoice) = directory(choice.archive)
 
-    fun isInstalled(choice: EngineChoice) = choice.components.all { File(directory(it), ".complete").exists() }
+    /** Folder of the model unpacked from the release asset [archive]. */
+    fun directory(archive: String) = File(modelsDir, archive)
+
+    fun isInstalled(choice: EngineChoice) = choice.components.all { isInstalled(it.archive) }
+
+    fun isInstalled(archive: String) = File(directory(archive), ".complete").exists()
 
     /** Deletes [choice]'s model folders (e.g. after they failed to load) so they download fresh. */
-    fun discard(choice: EngineChoice) = choice.components.forEach { directory(it).deleteRecursively() }
+    fun discard(choice: EngineChoice) = choice.components.forEach { discard(it.archive) }
+
+    fun discard(archive: String) = directory(archive).deleteRecursively()
 
     /** Downloads every archive [choice] needs; [progress] reports 0..1 across all of them. */
     suspend fun install(choice: EngineChoice, progress: (Double) -> Unit) {
@@ -32,23 +39,32 @@ class ModelManager(private val context: Context) {
         progress(1.0)
     }
 
+    private suspend fun installOne(choice: EngineChoice, progress: (Double) -> Unit) =
+        install(choice.archive, choice.downloadUrl, ::wanted, progress)
+
     /**
-     * Streams the .tar.bz2 straight into the model folder, keeping only the
-     * int8 weights and token files. [progress] reports 0..1.
+     * Streams the .tar.bz2 at [url] straight into the folder for [archive],
+     * keeping only the files [keep] accepts (by name; folders inside the
+     * archive are flattened). [progress] reports 0..1.
      */
-    private suspend fun installOne(choice: EngineChoice, progress: (Double) -> Unit) = withContext(Dispatchers.IO) {
-        if (isInstalled(choice)) return@withContext
-        val target = directory(choice)
+    suspend fun install(
+        archive: String,
+        url: String,
+        keep: (String) -> Boolean,
+        progress: (Double) -> Unit,
+    ) = withContext(Dispatchers.IO) {
+        if (isInstalled(archive)) return@withContext
+        val target = directory(archive)
         val folder = ModelFolder.get(context)
         // A copy kept in the user's model folder (e.g. from before a reinstall) beats downloading.
-        if (folder.restore("models/${choice.archive}", target)) {
+        if (folder.restore("models/$archive", target)) {
             progress(1.0)
             return@withContext
         }
         target.deleteRecursively()
         target.mkdirs()
 
-        val connection = URL(choice.downloadUrl).openConnection() as HttpURLConnection
+        val connection = URL(url).openConnection() as HttpURLConnection
         connection.instanceFollowRedirects = true
         connection.connectTimeout = 30_000
         connection.readTimeout = 60_000
@@ -64,15 +80,15 @@ class ModelManager(private val context: Context) {
                     val entry = tar.nextEntry ?: break
                     if (entry.isDirectory) continue
                     val name = entry.name.substringAfterLast('/')
-                    if (!wanted(name)) continue
+                    if (!keep(name)) continue
                     File(target, name).outputStream().use { tar.copyTo(it, 1 shl 16) }
                 }
             }
         } finally {
             connection.disconnect()
         }
-        File(target, ".complete").writeText(choice.archive)
-        folder.saveLater("models/${choice.archive}", target)
+        File(target, ".complete").writeText(archive)
+        folder.saveLater("models/$archive", target)
         progress(1.0)
     }
 

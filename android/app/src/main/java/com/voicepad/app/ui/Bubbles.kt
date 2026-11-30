@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import com.voicepad.app.RecordingController
 import com.voicepad.app.conversation.CaptionLines
 import com.voicepad.app.RecordingController.EngineStatus
+import com.voicepad.app.transcription.Qwen3AsrEngine
 import com.voicepad.app.data.DiffSpan
 import com.voicepad.app.data.Note
 import com.voicepad.app.data.NoteSearch
@@ -130,6 +131,8 @@ fun NoteBubble(
      * and the long-press menu leads with the rewrites in [typePrompts].
      */
     keyboardMode: Boolean = false,
+    /** The final pass (Qwen3-ASR) is re-transcribing this note right now. */
+    polishing: Boolean = false,
     /** Rewrites offered in keyboard mode, as (label, instruction), most useful first. */
     typePrompts: List<Pair<String, String>> = emptyList(),
     /** Types the note as dictated (null) or rewritten with an instruction. */
@@ -220,6 +223,18 @@ fun NoteBubble(
                 }
                 if (!hasText || working) {
                     StatusLine(note, engineStatus, textColor, onRetranscribe)
+                }
+                if (polishing && hasText && !working) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                        CircularProgressIndicator(Modifier.size(12.dp), color = textColor, strokeWidth = 2.dp)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "Polishing with ${Qwen3AsrEngine.DISPLAY_NAME}…",
+                            color = textColor,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontStyle = FontStyle.Italic,
+                        )
+                    }
                 }
                 if (matchedInEarlierRevision) {
                     Text(
