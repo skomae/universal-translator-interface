@@ -15,6 +15,14 @@ enum class KeyboardSend(val label: String, val iconName: String) {
     companion object {
         /** The default choice: prefer the model's version. */
         val DEFAULT = TRANSFORMED
+
+        /**
+         * The text a commit of [choice] types: the [rewrite] for [TRANSFORMED] when
+         * there is one (callers wait for it rather than passing null early), else
+         * the [original] transcription.
+         */
+        fun textToSend(choice: KeyboardSend, original: String, rewrite: String?): String =
+            if (choice == TRANSFORMED) rewrite ?: original else original
     }
 }
 

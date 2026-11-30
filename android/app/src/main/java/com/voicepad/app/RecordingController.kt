@@ -69,9 +69,11 @@ import com.voicepad.app.transmit.createKeyboardSink
 import com.voicepad.app.ui.NoteTapAction
 import com.voicepad.app.ui.ThemeMode
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -385,6 +387,12 @@ class RecordingController(
     private var llmLoadJob: Job? = null
     private var typingJob: Job? = null
     private var pendingSendJob: Job? = null
+    /** The model's rewrite for the pending keyboard send (null result = unavailable). */
+    private var pendingRewriteJob: Deferred<String?>? = null
+    /** A commit in progress (it may be waiting on [pendingRewriteJob]). */
+    private var commitSendJob: Job? = null
+    /** True once [commitSendJob] has picked its text and is copying/typing it. */
+    @Volatile private var commitSendTyping = false
     private val llmMutex = Mutex()
 
     /** One finished utterance (or chunk) of a live recording, with its translation. */
@@ -2105,7 +2113,7 @@ class RecordingController(
      */
     private fun beginKeyboardSend(text: String, noteId: String?, prompt: String?) {
         if (text.isBlank() || _state.value.transmitStatus != SinkStatus.CONNECTED) return
-        pendingSendJob?.cancel()
+        clearPendingSendJobs()
         _state.update {
             it.copy(
                 pendingSend = PendingKeyboardSend(text, noteId, prompt),
@@ -2113,26 +2121,27 @@ class RecordingController(
                 pendingRewriteFailed = false,
             )
         }
+        // Compute the rewrite eagerly (in parallel with the countdown) so it is ready
+        // to show. It is its own job, not a child of the countdown: choosing a version
+        // cancels the countdown, and a "Transformed" choice must still get the rewrite.
+        if (prompt != null) {
+            pendingRewriteJob = scope.async {
+                val rewrite = interpretationCache[prompt to text] ?: run {
+                    // Load the model if it isn't loaded yet rather than giving up at once.
+                    if (awaitLlm() == null) null else interpret(text, prompt)
+                }
+                _state.update {
+                    if (it.pendingSend?.original != text) it
+                    else if (rewrite == null) it.copy(pendingRewriteFailed = true)
+                    else it.copy(pendingRewrite = rewrite)
+                }
+                rewrite
+            }
+        }
         val seconds = _state.value.keyboardSendTimerSeconds
         pendingSendJob = scope.launch {
-            // Compute the rewrite eagerly (in parallel with the countdown) so it is
-            // ready to show, or mark it unavailable when there is no model to ask.
-            if (prompt != null) {
-                launch {
-                    val rewrite = try {
-                        interpret(text, prompt)
-                    } catch (e: CancellationException) {
-                        throw e
-                    }
-                    if (rewrite == null) {
-                        _state.update { it.copy(pendingRewriteFailed = true) }
-                    } else {
-                        _state.update { it.copy(pendingRewrite = rewrite) }
-                    }
-                }
-            }
             delay(seconds * 1000L)
-            if (_state.value.pendingSend != null) commitKeyboardSend(_state.value.keyboardSend)
+            if (_state.value.pendingSend != null) startCommit(_state.value.keyboardSend)
         }
     }
 
@@ -2140,28 +2149,68 @@ class RecordingController(
     fun chooseKeyboardSend(choice: KeyboardSend) {
         pendingSendJob?.cancel()
         pendingSendJob = null
-        scope.launch { commitKeyboardSend(choice) }
+        startCommit(choice)
     }
 
     /** The sheet's dismiss: stop waiting and clear the interstitial. */
     fun cancelKeyboardSend() {
-        pendingSendJob?.cancel()
-        pendingSendJob = null
+        clearPendingSendJobs()
         _state.update { it.copy(pendingSend = null, pendingRewrite = null, pendingRewriteFailed = false) }
     }
 
-    /** Copies and types [choice]'s version, then clears the interstitial. */
+    private fun clearPendingSendJobs() {
+        pendingSendJob?.cancel()
+        pendingSendJob = null
+        pendingRewriteJob?.cancel()
+        pendingRewriteJob = null
+    }
+
+    /**
+     * Commits [choice], replacing a commit that is still waiting for the rewrite
+     * (so tapping "Transcription" while "Transformed" is preparing sends the
+     * transcription instead).
+     */
+    private fun startCommit(choice: KeyboardSend) {
+        if (commitSendJob?.isActive == true) {
+            if (commitSendTyping) return
+            commitSendJob?.cancel()
+        }
+        commitSendTyping = false
+        commitSendJob = scope.launch { commitKeyboardSend(choice) }
+    }
+
+    /**
+     * Copies and types [choice]'s version, then clears the interstitial. For
+     * "Transformed" it waits for the rewrite to finish (the sheet keeps showing
+     * "Preparing…") instead of sending the transcription in its place; it falls
+     * back to the transcription only when the rewrite is unavailable, and says so.
+     */
     private suspend fun commitKeyboardSend(choice: KeyboardSend) {
         val pending = _state.value.pendingSend ?: return
-        val rewrite = _state.value.pendingRewrite
-        val text = if (choice == KeyboardSend.TRANSFORMED) (rewrite ?: pending.original) else pending.original
+        val rewrite = if (choice == KeyboardSend.TRANSFORMED && pending.prompt != null) {
+            _state.value.pendingRewrite ?: pendingRewriteJob?.await()
+        } else {
+            null
+        }
+        // The interstitial may have been dismissed or replaced while we waited.
+        if (_state.value.pendingSend !== pending) return
+        val text = KeyboardSend.textToSend(choice, pending.original, rewrite)
+        commitSendTyping = true
         context.getSystemService(ClipboardManager::class.java)
             .setPrimaryClip(ClipData.newPlainText("VoicePad", text))
         if (_state.value.transmitStatus == SinkStatus.CONNECTED) keyboard.type(text)
         if (choice == KeyboardSend.TRANSFORMED && rewrite != null && rewrite != pending.original && pending.noteId != null) {
             pending.prompt?.let { saveRewrite(pending.noteId, rewrite, it) }
         }
-        toast(if (choice == KeyboardSend.TRANSFORMED) "Sent the transformed version" else "Sent the transcription")
+        toast(
+            when {
+                choice == KeyboardSend.TRANSCRIBED -> "Sent the transcription"
+                rewrite != null -> "Sent the transformed version"
+                else -> "Transform unavailable \u2014 sent the transcription"
+            },
+        )
+        pendingRewriteJob = null
+        commitSendTyping = false
         _state.update { it.copy(pendingSend = null, pendingRewrite = null, pendingRewriteFailed = false) }
     }
 
