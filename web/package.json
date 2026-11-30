@@ -17,7 +17,11 @@
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
-    "onnxruntime-web": "1.31.0-dev.20260914-8d85527a0"
+    "kuromoji": "^0.1.2",
+    "kuroshiro": "^1.2.1",
+    "kuroshiro-analyzer-kuromoji": "^1.1.0",
+    "onnxruntime-web": "1.31.0-dev.20260914-8d85527a0",
+    "pinyin-pro": "^3.29.5"
   },
   "pnpm": {
     "ignoredBuiltDependencies": [

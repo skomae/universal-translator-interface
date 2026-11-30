@@ -1,7 +1,9 @@
 import './styles.css';
 import { MicCapture, SampleRing, decodeAudioFile, SAMPLE_RATE, FRAME } from './audio';
 import { SileroVad, EnergyVad, UtteranceTracker, type Span, type VoiceActivity } from './vad';
-import { SpeechEngine, MODEL, webgpuAvailable, type Device } from './asr';
+import { SpeechEngine, modelFor, webgpuAvailable, type Device } from './asr';
+import { romanize, type SpeechLanguage } from './romanize';
+import { translateToEnglish, translationModel } from './translate';
 import { noteStore, newNote, noteText, sortNotes, notesToJson, downloadBlob, type Note, type Segment } from './notes';
 import { encodeWav, toInt16, formatDuration, formatDate } from './wav';
 import {
@@ -117,9 +119,18 @@ const ui: UiState = {
 
 let engine: SpeechEngine | null = null;
 let enginePromise: Promise<SpeechEngine> | null = null;
+let engineLang: SpeechLanguage | null = null;
 let vad: VoiceActivity | null = null;
 let notes: Note[] = [];
 let displayed: Note | null = null;
+
+/** Explicit, never auto-detected: transformers.js reads an unset language as English. */
+function storedLanguage(): SpeechLanguage {
+  const v = localStorage.getItem('vp.lang');
+  return v === 'zh' || v === 'ja' || v === 'en' ? v : 'en';
+}
+
+let speechLang: SpeechLanguage = storedLanguage();
 
 // Serialises model calls: Whisper decoding is one job at a time.
 let engineChain: Promise<unknown> = Promise.resolve();
@@ -150,26 +161,35 @@ function setPhase(phase: Phase) {
 
 // ---------------------------------------------------------------- engine
 
-async function ensureEngine(): Promise<SpeechEngine> {
-  if (engine) return engine;
+async function ensureEngine(lang: SpeechLanguage = speechLang): Promise<SpeechEngine> {
+  if (engine && engineLang === lang) return engine;
+  if (engine && engineLang !== lang) {
+    // One ASR model in memory at a time: iOS kills the tab at two.
+    const old = engine;
+    engine = null;
+    engineLang = null;
+    enginePromise = null;
+    await old.dispose().catch(() => {});
+  }
   if (!enginePromise) {
     const pref = (localStorage.getItem('vp.device') as Device | null) ?? 'wasm';
     const progress = ({ progress }: { progress: number }) => {
       ui.progress = progress;
       renderStatus();
     };
-    enginePromise = SpeechEngine.load(progress, pref)
+    enginePromise = SpeechEngine.load(progress, pref, lang)
       .catch(async (err) => {
         // WebGPU is present but unusable (no fp16, driver bugs): fall back.
         if (pref !== 'wasm') {
           localStorage.setItem('vp.device', 'wasm');
           ui.progress = 0;
-          return SpeechEngine.load(progress, 'wasm');
+          return SpeechEngine.load(progress, 'wasm', lang);
         }
         throw err;
       })
       .then((e) => {
         engine = e;
+        engineLang = lang;
         ui.device = e.device;
         ui.progress = 1;
         el.modelStrip.hidden = true;
@@ -221,6 +241,8 @@ interface Session {
   tracker: UtteranceTracker;
   vad: VoiceActivity;
   note: Note;
+  /** The speech language this note is being recorded in. */
+  lang: SpeechLanguage;
   noteStart: number; // absolute sample index where the current note begins
   chunks: Int16Array[];
   chains: Promise<void>;
@@ -251,6 +273,7 @@ async function startRecording() {
       tracker: new UtteranceTracker(detector.minSilenceSeconds * SAMPLE),
       vad: detector,
       note,
+      lang: speechLang,
       noteStart: 0,
       chunks: [],
       chains: Promise.resolve(),
@@ -304,28 +327,71 @@ function onFrame(frame: Float32Array) {
 function queueCommit(s: Session, span: Span) {
   const note = s.note;
   const offset = s.noteStart;
+  const lang = s.lang;
   s.chains = s.chains
     .then(async () => {
       const audio = s.ring.slice(span.start, Math.min(span.end, s.ring.total));
       if (audio.length < 0.35 * SAMPLE) return;
       const text = await runEngine(async () => {
-        const e = await ensureEngine();
-        return e.transcribe(audio);
+        const e = await ensureEngine(lang);
+        return e.transcribe(audio, lang);
       });
       if (!text) return;
-      note.segments.push({
+      const seg: Segment = {
         id: crypto.randomUUID(),
         start: Math.max(0, (span.start - offset) / SAMPLE),
         end: Math.max(0, (span.end - offset) / SAMPLE),
         text,
-      });
+        lang,
+      };
+      note.segments.push(seg);
       await noteStore.put(note);
       previewSeq++;
       ui.liveText = '';
       renderBubbles();
       renderLive();
+      // Pinyin/romaji and English arrive after the words do.
+      void enrichSegment(note, seg);
     })
     .catch(() => {});
+}
+
+const enriching = new Set<string>();
+const translationNoticed = new Set<SpeechLanguage>();
+
+/**
+ * Adds the pinyin/romaji line and the English translation to a line that is
+ * already on screen. Failures are swallowed: a bubble with only its transcript
+ * is better than one that never appears.
+ */
+async function enrichSegment(note: Note, seg: Segment) {
+  const lang = seg.lang ?? 'en';
+  if (lang === 'en' || enriching.has(seg.id)) return;
+  enriching.add(seg.id);
+  try {
+    if (!translationNoticed.has(lang)) {
+      translationNoticed.add(lang);
+      const info = translationModel(lang);
+      toast(`Loading ${info.label} (~${info.sizeMB} MB, once)…`);
+    }
+    // Kick the translator off first: its model download (or a cold session)
+    // is the long pole, while pinyin/romaji are ready almost immediately.
+    const translation = translateToEnglish(seg.text, lang).catch(() => '');
+    const roman = await romanize(seg.text, lang).catch(() => null);
+    if (roman) {
+      seg.roman = roman.text;
+      await noteStore.put(note);
+      renderBubbles();
+    }
+    const translated = await translation;
+    if (translated) {
+      seg.translation = translated;
+      await noteStore.put(note);
+      renderBubbles();
+    }
+  } finally {
+    enriching.delete(seg.id);
+  }
 }
 
 function startPreviewLoop() {
@@ -348,7 +414,7 @@ function startPreviewLoop() {
     if (audio.length < 0.6 * SAMPLE) return;
     const seq = ++previewSeq;
     try {
-      const text = await runEngine(() => engine!.transcribe(audio));
+      const text = await runEngine(() => engine!.transcribe(audio, s.lang));
       // A commit landed, or a newer preview started, while this was decoding.
       if (seq !== previewSeq) return;
       if (session !== s || ui.phase !== 'recording' || !s.tracker.inSpeech) return;
@@ -400,14 +466,17 @@ async function commitAndWait(s: Session, span: Span) {
   const audio = s.ring.slice(span.start, Math.min(span.end, s.ring.total));
   if (audio.length < 0.35 * SAMPLE) return;
   try {
-    const text = await runEngine(async () => (await ensureEngine()).transcribe(audio));
+    const text = await runEngine(async () => (await ensureEngine(s.lang)).transcribe(audio, s.lang));
     if (!text) return;
-    s.note.segments.push({
+    const seg: Segment = {
       id: crypto.randomUUID(),
       start: Math.max(0, (span.start - s.noteStart) / SAMPLE),
       end: Math.max(0, (span.end - s.noteStart) / SAMPLE),
       text,
-    });
+      lang: s.lang,
+    };
+    s.note.segments.push(seg);
+    void enrichSegment(s.note, seg);
     previewSeq++;
     ui.liveText = '';
   } catch {
@@ -509,7 +578,7 @@ function renderStatus() {
   if (ui.phase === 'loading' && ui.progress >= 0) {
     el.modelStrip.hidden = false;
     el.modelBar.style.width = `${Math.round(ui.progress * 100)}%`;
-    el.modelLabel.textContent = `Downloading ${MODEL.label} · ${Math.round(ui.progress * 100)}%`;
+    el.modelLabel.textContent = `Downloading ${modelFor(speechLang).label} · ${Math.round(ui.progress * 100)}%`;
   } else if (ui.phase !== 'loading') {
     el.modelStrip.hidden = true;
   }
@@ -532,7 +601,9 @@ function renderBubbles() {
     .sort((a, b) => a.createdAt - b.createdAt);
   if (q) {
     saved = saved.filter((n) =>
-      `${noteText(n)} ${n.segments.map((s) => s.translation ?? '').join(' ')} ${formatDate(n.createdAt)}`
+      `${noteText(n)} ${n.segments
+        .map((s) => `${s.roman ?? ''} ${s.translation ?? ''}`)
+        .join(' ')} ${formatDate(n.createdAt)}`
         .toLowerCase()
         .includes(q),
     );
@@ -570,21 +641,9 @@ function renderBubbles() {
     group.append(head);
 
     for (const seg of segmentsOf(note)) {
-      const b = document.createElement('div');
-      b.className = 'bubble';
       // A timestamp that only says 0:00 is noise — show it once there is
       // something to count from.
-      if (seg.start >= 0.5) {
-        const meta = document.createElement('span');
-        meta.className = 'bubble-meta';
-        meta.textContent = formatDuration(seg.start);
-        b.append(meta);
-      }
-      const p = document.createElement('p');
-      p.textContent = seg.text;
-      p.addEventListener('click', () => selectText(p));
-      b.append(p);
-      group.append(b);
+      group.append(segmentBubble(seg, seg.start >= 0.5));
     }
 
     if (note === current) group.append(el.liveBubble);
@@ -613,6 +672,42 @@ function selectText(node: HTMLElement) {
   const sel = window.getSelection();
   sel?.removeAllRanges();
   sel?.addRange(range);
+}
+
+/**
+ * One committed line, in the unified reading order: pinyin/romaji first (it
+ * sits above the characters), then the transcript, then the English meaning.
+ */
+function segmentBubble(seg: Segment, withMeta: boolean): HTMLElement {
+  const b = document.createElement('div');
+  b.className = 'bubble';
+  if (withMeta) {
+    const meta = document.createElement('span');
+    meta.className = 'bubble-meta';
+    meta.textContent = formatDuration(seg.start);
+    b.append(meta);
+  }
+  if (seg.roman) {
+    const r = document.createElement('p');
+    r.className = 'bubble-roman';
+    r.lang = seg.lang ?? '';
+    r.textContent = seg.roman;
+    b.append(r);
+  }
+  const p = document.createElement('p');
+  p.className = 'bubble-text';
+  p.lang = seg.lang ?? '';
+  p.textContent = seg.text;
+  p.addEventListener('click', () => selectText(p));
+  b.append(p);
+  if (seg.translation) {
+    const t = document.createElement('p');
+    t.className = 'bubble-trans';
+    t.lang = 'en';
+    t.textContent = seg.translation;
+    b.append(t);
+  }
+  return b;
 }
 
 function renderNotes() {
@@ -684,10 +779,7 @@ function openNote(note: Note) {
     el.noteBody.innerHTML = '<p class="subtle pad">This recording has no transcript.</p>';
   }
   for (const seg of segs) {
-    const b = document.createElement('div');
-    b.className = 'bubble';
-    b.innerHTML = `<span class="bubble-meta">${formatDuration(seg.start)}</span><p>${escapeHtml(seg.text)}</p>`;
-    el.noteBody.append(b);
+    el.noteBody.append(segmentBubble(seg, true));
   }
   el.noteActions.innerHTML = '';
 
@@ -744,8 +836,18 @@ function openNote(note: Note) {
 }
 
 function renderSettings() {
-  el.modelName.textContent = MODEL.label;
-  el.modelDetail.textContent = `~${MODEL.sizeMB} MB one-time download · ${MODEL.note}`;
+  const model = modelFor(speechLang);
+  el.modelName.textContent = model.label;
+  el.modelDetail.textContent =
+    `~${model.sizeMB} MB one-time download · ${model.note}` +
+    (speechLang === 'en'
+      ? ''
+      : ` Translation adds ~${translationModel(speechLang).sizeMB} MB the first time it runs.`);
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-lang]')) {
+    const active = btn.dataset.lang === speechLang;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
   el.deviceName.textContent = ui.device === 'webgpu' ? 'WebGPU' : 'WASM (CPU)';
   el.deviceDetail.textContent =
     ui.device === 'webgpu'
@@ -753,6 +855,32 @@ function renderSettings() {
       : webgpuAvailable()
         ? 'WebGPU is available on this device — it makes transcription noticeably faster at the cost of a bigger download.'
         : 'Detected automatically. WebGPU makes transcription faster where the browser supports it.';
+}
+
+/**
+ * Switching language swaps the speech model on the next recording; the old
+ * one is released so two 40+ MB models never sit in memory together.
+ */
+async function setSpeechLanguage(lang: SpeechLanguage) {
+  if (lang === speechLang) return;
+  speechLang = lang;
+  localStorage.setItem('vp.lang', lang);
+  if (engine) {
+    const old = engine;
+    engine = null;
+    engineLang = null;
+    enginePromise = null;
+    await old.dispose().catch(() => {});
+  }
+  renderSettings();
+  renderBubbles();
+  toast(
+    lang === 'en'
+      ? 'English · English model'
+      : lang === 'zh'
+        ? '中文 · pinyin above, English below'
+        : '日本語 · romaji above, English below',
+  );
 }
 
 function formatBytes(n: number): string {
@@ -864,6 +992,9 @@ function wireSheets() {
 
 async function boot() {
   wireSheets();
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-lang]')) {
+    btn.addEventListener('click', () => void setSpeechLanguage(btn.dataset.lang as SpeechLanguage));
+  }
   el.recordBtn.addEventListener('click', () => {
     if (ui.phase === 'recording') void stopRecording();
     else void startRecording();
@@ -879,6 +1010,7 @@ async function boot() {
     if (ui.phase !== 'error') return;
     ui.error = null;
     engine = null;
+    engineLang = null;
     enginePromise = null;
     vad = null;
     ensureEngine().catch(() => {});
@@ -945,7 +1077,7 @@ async function boot() {
     el.introActions.hidden = false;
     el.introFoot.hidden = true;
   }
-  el.modelName.textContent = MODEL.label;
+  renderSettings();
   setPhase('boot');
   renderBubbles();
 
@@ -994,6 +1126,7 @@ if (import.meta.env.DEV) {
         tracker: new UtteranceTracker(detector.minSilenceSeconds * SAMPLE),
         vad: detector,
         note,
+        lang: speechLang,
         noteStart: 0,
         chunks: [],
         chains: Promise.resolve(),

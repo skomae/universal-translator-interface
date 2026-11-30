@@ -5,6 +5,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 const ROOT = process.cwd();
 const ORT_DIR = join(ROOT, 'ort');
+const KUROMOJI_DIR = join(ROOT, 'public/kuromoji-dict');
 
 const MIME: Record<string, string> = {
   '.wasm': 'application/wasm',
@@ -63,12 +64,41 @@ function ortRuntime() {
   };
 }
 
+/**
+ * kuromoji fetches its dictionary with XMLHttpRequest and gunzips the bytes
+ * itself. Vite's static server sees `.gz` and adds `Content-Encoding: gzip`,
+ * so the browser transparently decompresses first and zlibjs then rejects the
+ * plain data ("invalid file signature"). Serve those files as identity.
+ */
+function kuromojiDict() {
+  const serve = (req: any, res: any, next: any) => {
+    const url: string = req.url ?? '';
+    if (!url.startsWith('/kuromoji-dict/')) return next();
+    const file = join(KUROMOJI_DIR, url.slice(15).split('?')[0]);
+    if (!existsSync(file) || !statSync(file).isFile()) return next();
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Encoding', 'identity');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    createReadStream(file).pipe(res);
+  };
+  return {
+    name: 'voicepad-kuromoji-dict',
+    configureServer(server: any) {
+      server.middlewares.use(serve);
+    },
+    configurePreviewServer(server: any) {
+      server.middlewares.use(serve);
+    },
+  };
+}
+
 export default defineConfig({
   server: { host: true, port: 5173 },
   preview: { host: true, port: 4173 },
   build: { target: 'es2022' },
   plugins: [
     ortRuntime(),
+    kuromojiDict(),
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icons/icon-192.png', 'icons/icon-512.png', 'silero_vad.onnx'],
