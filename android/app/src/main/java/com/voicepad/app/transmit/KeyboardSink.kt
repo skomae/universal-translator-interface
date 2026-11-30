@@ -2,8 +2,10 @@ package com.voicepad.app.transmit
 
 import android.content.Context
 import android.os.Build
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 
 /** How the "type as keyboard" sink is doing. */
 enum class SinkStatus { UNAVAILABLE, IDLE, REGISTERING, ADVERTISING, CONNECTED, FAILED }
@@ -35,6 +37,10 @@ data class ScanState(
 /** Output side of "type as keyboard": advertises a HID keyboard and sends text. */
 interface KeyboardSink {
     val state: StateFlow<SinkState>
+
+    /** One-off messages worth a toast (the computer dropped us, reconnected, gave up). */
+    val notices: Flow<String> get() = emptyFlow()
+
     fun start()
     fun stop()
     suspend fun type(text: String)
@@ -78,4 +84,16 @@ private object UnavailableSink : KeyboardSink {
     override fun stopScan() {}
     override fun pair(address: String) = false
     override fun forget(address: String) {}
+}
+
+/**
+ * How long to wait before each try to get a dropped computer back: quick at
+ * first (a blip), then backing off (it went to sleep), then giving up after
+ * about five minutes. A computer that wakes later usually reconnects by itself.
+ */
+object ReconnectPolicy {
+    val DELAYS_MS = listOf(1_000L, 3_000L, 5_000L, 10_000L, 20_000L, 30_000L, 60_000L, 60_000L, 60_000L, 60_000L)
+
+    /** The wait before try number [attempt] (0-based), or null once it's time to give up. */
+    fun delayFor(attempt: Int): Long? = DELAYS_MS.getOrNull(attempt)
 }
