@@ -37,7 +37,13 @@ interface KeyboardSink {
     val state: StateFlow<SinkState>
     fun start()
     fun stop()
-    suspend fun type(text: String)
+
+    /**
+     * Types [text] on the connected host and reports what happened: how many
+     * keys were sent and how many characters the host's keyboard cannot
+     * produce. Never blocks a second send; it returns [TypeOutcome.BUSY].
+     */
+    suspend fun type(text: String): TypeResult
 
     /** Paired devices, computers and the last-used host first. Empty without permission. */
     fun hosts(): List<KeyboardHost>
@@ -70,7 +76,7 @@ private object UnavailableSink : KeyboardSink {
     override val state = MutableStateFlow(SinkState(SinkStatus.UNAVAILABLE))
     override fun start() {}
     override fun stop() {}
-    override suspend fun type(text: String) {}
+    override suspend fun type(text: String) = TypeResult(TypeOutcome.UNAVAILABLE)
     override fun hosts() = emptyList<KeyboardHost>()
     override fun connect(address: String) = false
     override val scan = MutableStateFlow(ScanState())

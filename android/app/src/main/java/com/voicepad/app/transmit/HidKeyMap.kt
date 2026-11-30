@@ -30,14 +30,50 @@ object HidKeyMap {
     /** One key press: the modifier byte and the keypad-page usage code. */
     data class Stroke(val modifier: Int, val key: Int)
 
-    fun strokes(text: String): List<Stroke> {
+    /**
+     * What [text] becomes on a US keyboard: the strokes to send and the
+     * characters that have no key at all (CJK, emoji, currency signs…). The
+     * caller decides what to do about [dropped]; typing them is impossible.
+     */
+    data class Mapped(val strokes: List<Stroke>, val dropped: String) {
+        /** Characters (code points, so an emoji is one) with no US keyboard key. */
+        val droppedCount: Int get() = dropped.codePointCount(0, dropped.length)
+    }
+
+    fun strokes(text: String): List<Stroke> = map(text).strokes
+
+    /**
+     * Maps every character of [text] to keystrokes, collecting the characters
+     * that can't be typed. A carriage return is neither typed nor dropped: it
+     * is part of a CRLF pair whose newline already types one Enter. Characters
+     * outside the basic plane (emoji, rare CJK) are counted once, not once per
+     * UTF-16 surrogate.
+     */
+    fun map(text: String): Mapped {
         val out = ArrayList<Stroke>(text.length)
-        for (raw in text) {
-            for (ch in fold(raw)) {
-                out += map(ch) ?: continue
+        val dropped = StringBuilder()
+        var i = 0
+        while (i < text.length) {
+            val codePoint = text.codePointAt(i)
+            if (Character.charCount(codePoint) > 1) {
+                // No US key exists for a supplementary-plane character, and folding
+                // its surrogate halves separately would count it twice.
+                dropped.appendCodePoint(codePoint)
+                i += Character.charCount(codePoint)
+                continue
             }
+            i++
+            val raw = codePoint.toChar()
+            var typed = false
+            for (ch in fold(raw)) {
+                val stroke = mapKey(ch) ?: continue
+                out += stroke
+                typed = true
+            }
+            // fold() returns "" only for '\r', which is deliberately silent.
+            if (!typed && raw != '\r') dropped.append(raw)
         }
-        return out
+        return Mapped(out, dropped.toString())
     }
 
     /**
@@ -76,7 +112,7 @@ object HidKeyMap {
         }
     }
 
-    private fun map(ch: Char): Stroke? = when {
+    private fun mapKey(ch: Char): Stroke? = when {
         ch in 'a'..'z' -> Stroke(0, 0x04 + (ch - 'a'))
         ch in 'A'..'Z' -> Stroke(LEFT_SHIFT, 0x04 + (ch - 'A'))
         ch in '1'..'9' -> Stroke(0, 0x1E + (ch - '1'))

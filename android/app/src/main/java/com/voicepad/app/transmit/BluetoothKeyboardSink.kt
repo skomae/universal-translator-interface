@@ -24,6 +24,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 
 /**
@@ -529,26 +530,53 @@ class BluetoothKeyboardSink(context: Context) : KeyboardSink {
 
     // endregion
 
-    override suspend fun type(text: String) {
-        val strokes = HidKeyMap.strokes(text)
-        if (strokes.isEmpty()) return
-        val hid = profile ?: return
-        val device = connected ?: return
-        // Phones (an iPhone above all) drop keystrokes at computer speed: give them time.
-        val phone = majorClassOf(device) == BluetoothClass.Device.Major.PHONE
-        val downUp = if (phone) PHONE_DOWN_UP_MS else DOWN_UP_MS
-        val between = if (phone) PHONE_KEY_MS else KEY_MS
+    /** One send at a time: two interleaved streams would type garbage. */
+    private val typing = Mutex()
+
+    override suspend fun type(text: String): TypeResult {
+        val hid = profile
+        val device = connected
+        if (hid == null || device == null) return TypeResult(TypeOutcome.UNAVAILABLE)
+        // A second send while one is running is refused, not queued: the caller
+        // shows "still typing" rather than typing two notes into each other.
+        if (!typing.tryLock()) return TypeResult(TypeOutcome.BUSY)
         try {
-            for (stroke in strokes) {
-                if (!send(hid, device, stroke)) return
-                delay(downUp)
-                if (!send(hid, device, null)) return
-                delay(between)
+            // Phones (an iPhone above all) drop keystrokes at computer speed: give them time.
+            val plan = Typing.plan(text, Typing.paceFor(majorClassOf(device) == BluetoothClass.Device.Major.PHONE))
+            if (plan.empty) {
+                // Nothing to press. Either there was nothing to say, or the text is
+                // outside the US layout (Chinese, emoji) and the caller must say so.
+                return TypeResult(
+                    if (plan.droppedCount > 0) TypeOutcome.NOTHING_TYPEABLE else TypeOutcome.TYPED,
+                    typed = 0,
+                    dropped = plan.droppedCount,
+                )
             }
+            var typed = 0
+            try {
+                for (stroke in plan.strokes) {
+                    if (!send(hid, device, stroke)) {
+                        return TypeResult(TypeOutcome.INTERRUPTED, typed, plan.droppedCount)
+                    }
+                    typed++
+                    delay(plan.pace.downUpMs)
+                    if (!send(hid, device, null)) {
+                        return TypeResult(TypeOutcome.INTERRUPTED, typed, plan.droppedCount)
+                    }
+                    delay(plan.pace.keyGapMs)
+                }
+            } finally {
+                // Never leave a key held down on the host (it would auto-repeat),
+                // even when typing is cancelled between key-down and key-up.
+                withContext(NonCancellable) { send(hid, device, null) }
+            }
+            return TypeResult(
+                if (plan.droppedCount > 0) TypeOutcome.PARTLY_TYPEABLE else TypeOutcome.TYPED,
+                typed,
+                plan.droppedCount,
+            )
         } finally {
-            // Never leave a key held down on the host (it would auto-repeat),
-            // even when typing is cancelled between key-down and key-up.
-            withContext(NonCancellable) { send(hid, device, null) }
+            typing.unlock()
         }
     }
 
@@ -570,17 +598,6 @@ class BluetoothKeyboardSink(context: Context) : KeyboardSink {
         /** BluetoothProfile.HID_DEVICE (19), kept as a literal for minSdk 26 builds. */
         private const val HID_DEVICE = 19
         private const val REPORT_LEN = 8
-        /** Computers: about 75 keys a second. */
-        private const val DOWN_UP_MS = 5L
-        private const val KEY_MS = 8L
-        /**
-         * Phones (by Bluetooth device class): about 22 keys a second. An iPhone as host
-         * dropped characters at the computer pace, most likely because it polls on a
-         * longer connection interval than a computer, so a key-down and its key-up a few
-         * milliseconds apart can fall into one interval and a keystroke is lost.
-         */
-        private const val PHONE_DOWN_UP_MS = 20L
-        private const val PHONE_KEY_MS = 25L
         private const val REGISTRATION_TIMEOUT_MS = 10_000L
         private const val KNOWN_HOSTS = "knownHosts"
 

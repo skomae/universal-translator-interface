@@ -63,4 +63,19 @@ class HidKeyMapTest {
     fun unsupportedSkipped() {
         assertEquals(emptyList<HidKeyMap.Stroke>(), HidKeyMap.strokes("银行"))
     }
+
+    @Test
+    fun mapReportsTheCharactersItCouldNotType() {
+        val mapped = HidKeyMap.map("a银行")
+        assertEquals(HidKeyMap.strokes("a"), mapped.strokes)
+        assertEquals("银行", mapped.dropped)
+        assertEquals(2, mapped.droppedCount)
+    }
+
+    @Test
+    fun mapTypesEverythingWhenNothingIsDropped() {
+        val mapped = HidKeyMap.map("Hello, world!")
+        assertEquals(0, mapped.droppedCount)
+        assertEquals(13, mapped.strokes.size)
+    }
 }

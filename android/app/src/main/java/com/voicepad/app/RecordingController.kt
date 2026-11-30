@@ -63,6 +63,8 @@ import com.voicepad.app.transmit.PendingKeyboardSend
 import com.voicepad.app.transmit.ScanState
 import com.voicepad.app.transmit.KeyboardSupport
 import com.voicepad.app.transmit.SinkStatus
+import com.voicepad.app.transmit.TypeOutcome
+import com.voicepad.app.transmit.TypeResult
 import com.voicepad.app.transmit.probeKeyboardSupport
 import com.voicepad.app.transmit.quickKeyboardSupport
 import com.voicepad.app.transmit.createKeyboardSink
@@ -2021,10 +2023,9 @@ class RecordingController(
                 val final = if (prompt != null) interpret(text, prompt) ?: text else text
                 if (noteId != null && prompt != null && final != text) saveRewrite(noteId, final, prompt)
                 if (connected) {
-                    keyboard.type(final)
+                    typeOnKeyboard(final, noteId)
                 } else {
-                    context.getSystemService(ClipboardManager::class.java)
-                        .setPrimaryClip(ClipData.newPlainText("VoicePad", final))
+                    copyToClipboard(final)
                     toast(if (prompt != null) "Rewritten and copied (no keyboard connected)" else "Copied (no keyboard connected)")
                 }
             } finally {
@@ -2032,6 +2033,66 @@ class RecordingController(
             }
         }
         return true
+    }
+
+    private fun copyToClipboard(text: String) {
+        context.getSystemService(ClipboardManager::class.java)
+            .setPrimaryClip(ClipData.newPlainText("VoicePad", text))
+    }
+
+    /**
+     * Types [text] on the connected computer and says what happened.
+     *
+     * A Bluetooth keyboard can only press the keys of a US layout, so a note
+     * dictated in Chinese, Japanese or Korean has nothing to press. That is
+     * never allowed to pass in silence: the note's romanization is typed when
+     * there is one, and otherwise the text goes to the clipboard with an
+     * explanation of why nothing appeared on the computer.
+     */
+    private suspend fun typeOnKeyboard(text: String, noteId: String?): TypeResult {
+        val result = keyboard.type(text)
+        when (result.outcome) {
+            TypeOutcome.TYPED -> Unit
+
+            TypeOutcome.PARTLY_TYPEABLE -> toast(
+                "Typed ${result.typed} characters \u2014 ${result.dropped} have no US keyboard key and were left out.",
+                long = true,
+            )
+
+            TypeOutcome.NOTHING_TYPEABLE -> {
+                val romanized = noteId
+                    ?.let { store.note(it)?.currentTranslation?.romanization }
+                    ?.takeIf { it.isNotBlank() && it != text }
+                val second = romanized?.let { keyboard.type(it) }
+                if (second != null && second.typed > 0) {
+                    toast("Typed the romanized text: these characters have no US keyboard key.", long = true)
+                } else {
+                    copyToClipboard(text)
+                    toast(
+                        "This text uses characters a US keyboard can't type (Chinese, Japanese, emoji). " +
+                            "Copied it instead \u2014 paste it, or switch the computer's input method.",
+                        long = true,
+                    )
+                }
+            }
+
+            TypeOutcome.BUSY -> toast("Still typing the previous text.")
+
+            TypeOutcome.INTERRUPTED -> {
+                copyToClipboard(text)
+                toast(
+                    "Typing stopped after ${result.typed} characters: the keyboard disconnected. " +
+                        "The whole text is on the clipboard.",
+                    long = true,
+                )
+            }
+
+            TypeOutcome.UNAVAILABLE -> {
+                copyToClipboard(text)
+                toast("The keyboard isn't connected any more. The text is on the clipboard.")
+            }
+        }
+        return result
     }
 
     /** A short message over the app. Silenced in caption view and OLED captions: there
@@ -2155,13 +2216,23 @@ class RecordingController(
         val pending = _state.value.pendingSend ?: return
         val rewrite = _state.value.pendingRewrite
         val text = if (choice == KeyboardSend.TRANSFORMED) (rewrite ?: pending.original) else pending.original
-        context.getSystemService(ClipboardManager::class.java)
-            .setPrimaryClip(ClipData.newPlainText("VoicePad", text))
-        if (_state.value.transmitStatus == SinkStatus.CONNECTED) keyboard.type(text)
+        copyToClipboard(text)
+        val result = if (_state.value.transmitStatus == SinkStatus.CONNECTED) {
+            typeOnKeyboard(text, pending.noteId)
+        } else {
+            null
+        }
         if (choice == KeyboardSend.TRANSFORMED && rewrite != null && rewrite != pending.original && pending.noteId != null) {
             pending.prompt?.let { saveRewrite(pending.noteId, rewrite, it) }
         }
-        toast(if (choice == KeyboardSend.TRANSFORMED) "Sent the transformed version" else "Sent the transcription")
+        val sent = if (choice == KeyboardSend.TRANSFORMED) "Sent the transformed version" else "Sent the transcription"
+        when {
+            // Nothing reached the computer's text field: say the honest thing.
+            result == null -> toast("Copied \u2014 no computer is connected.")
+            // A partial, empty or interrupted send was already explained by typeOnKeyboard.
+            result.typed == 0 || !result.finished -> Unit
+            else -> toast(sent)
+        }
         _state.update { it.copy(pendingSend = null, pendingRewrite = null, pendingRewriteFailed = false) }
     }
 

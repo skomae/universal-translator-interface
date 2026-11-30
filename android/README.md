@@ -67,6 +67,26 @@ copied, edited, re-transcribed and rolled back through its revision history.
 - **Copy when done** (Settings, on by default): whenever a recording finishes
   transcribing — after Stop, a split or an auto-split — it's copied to the
   clipboard with a toast.
+- **Type as a Bluetooth keyboard** (keyboard icon, top bar): the phone presents
+  itself to a laptop, tablet or another phone as a real Bluetooth keyboard, so a
+  note is typed where you are already writing — no cable, no account, no
+  copy-paste. The computer does the pairing (*Bluetooth → Add device →
+  Keyboard → VoicePad*); the phone-side menu lists paired computers, scans for
+  new ones, pairs them, and reconnects the last one you used. Tap a note to type
+  it again, or drag the keyboard icon up to pick *Transcription* or the model's
+  *Transformed* rewrite; the send sheet shows both versions with a countdown
+  (2/3/5/10 s, or 1–30 s) so one glance at the computer decides. *Auto send* can
+  type on copy or after the LLM, and a phone as the host is typed at a slower
+  pace — an iPhone dropped keys at computer speed. Needs Android 11 or newer and
+  a Bluetooth stack with the HID Device profile; Settings explains when this
+  phone's firmware doesn't have it, because no app can add it.
+  - A boot keyboard only has the keys of a US layout. Accented Latin is folded
+    before typing (`é` → `e`, `ß` → `ss`, smart quotes and dashes → ASCII), and
+    text with no key at all — Chinese, Japanese, emoji — is never dropped
+    silently: the note's romanization is typed when it has one, and otherwise
+    the text goes to the clipboard with a sentence saying why nothing appeared.
+    A send cut short by a disconnect says how many characters made it and leaves
+    the whole text on the clipboard.
 - **Small windows** (pop-up / split screen / narrow phones): a compact layout
   with the model as a status dot, title on one line, Background voices and
   Settings in ⋮, a smaller record button, and only Copy under each bubble.
