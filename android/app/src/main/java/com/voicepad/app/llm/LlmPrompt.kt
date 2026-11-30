@@ -15,7 +15,7 @@ object LlmPrompt {
      * speech, and nothing else. The speaker's own words stay as they said them.
      */
     val DICTATION = Preset(
-        "Clean dictation",
+        "Typical",
         "Remove filler sounds and words (um, uh, er, ah, hmm, and \"like\", \"you know\", \"I mean\" when used as filler), " +
             "stutters (\"I-I\", \"th-the\"), words said twice in a row by accident, and false starts the speaker abandoned or corrected. " +
             "Keep every other word exactly as spoken: don't rephrase, reorder, summarise or make it more formal. " +
@@ -30,7 +30,15 @@ object LlmPrompt {
             "and drop filler sounds and stutters. Keep the meaning, the words that matter and the language; don't add anything.",
     )
 
-    val PRESETS = listOf(DICTATION, CASUAL)
+    /** Clear, professional written text — still a faithful edit, not a rewrite. */
+    val PROFESSIONAL = Preset(
+        "Professional",
+        "Remove filler sounds, stutters, repeated words and false starts, and fix grammar, punctuation and capitalisation so it reads as clear, professional written text. " +
+            "Keep every word that carries meaning exactly as spoken: don't rephrase, reorder, summarise, add or drop words, or make it more formal. " +
+            "Keep names and specific words exactly as spoken.",
+    )
+
+    val PRESETS = listOf(DICTATION, PROFESSIONAL, CASUAL)
 
     /** Instructions of presets from earlier versions, and the preset now in their place. */
     private val LEGACY = mapOf(
@@ -109,8 +117,8 @@ object LlmPrompt {
     fun system(instruction: String, text: String = ""): String =
         "You are a careful editor of voice transcripts. ${instruction.trim().ifEmpty { DICTATION.instruction }} " +
             (if (text.contains("Speaker ")) SPEAKER_RULES else "") +
-            "$TRANSCRIPT_ONLY The transcript arrives between $OPEN tags; reply with only the edited " +
-            "text, without the tags."
+            "$TRANSCRIPT_ONLY Reply in the same language as the transcript (if it is Mandarin, reply in Mandarin) and never translate. " +
+            "The transcript arrives between $OPEN tags; reply with only the edited text, without the tags."
 
     /**
      * The transcript as the model sees it: wrapped, so it can tell text from instructions.

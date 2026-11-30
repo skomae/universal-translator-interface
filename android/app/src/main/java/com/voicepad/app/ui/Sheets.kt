@@ -1,6 +1,7 @@
 package com.voicepad.app.ui
 
 import android.content.Context
+import android.os.Build
 import android.content.Intent
 import android.text.format.DateFormat
 import androidx.compose.foundation.clickable
@@ -72,6 +73,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.voicepad.app.RecordingController
 import com.voicepad.app.RecordingController.EngineStatus
 import com.voicepad.app.RecordingController.LlmStatus
+import com.voicepad.app.transcription.SpokenLanguage
 import com.voicepad.app.data.NoteCleanup
 import com.voicepad.app.data.Note
 import com.voicepad.app.data.Revision
@@ -308,6 +310,39 @@ fun SettingsSheet(
                 Switch(checked = state.tabletopLayout, onCheckedChange = controller::setTabletopLayout)
             }
             Spacer(Modifier.height(16.dp))
+            Text("Spoken language", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Auto decides per sentence and picks the model to match, which is right for mixed speech. " +
+                    "Pinning one language sends every sentence to the model that knows it, so a familiar " +
+                    "word or a name can't flip a Chinese sentence to English. SenseVoice and Whisper take " +
+                    "the setting; Parakeet has no language to set (v2 is English-only, v3 detects European " +
+                    "languages itself).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(bottom = 4.dp).horizontalScroll(rememberScrollState()),
+            ) {
+                SpokenLanguage.entries.forEach { language ->
+                    FilterChip(
+                        selected = state.spokenLanguage == language,
+                        onClick = { controller.setSpokenLanguage(language) },
+                        label = { Text(language.label) },
+                    )
+                }
+            }
+            if (state.spokenLanguage.pinned && state.activeEngine.kind == com.voicepad.app.transcription.EngineChoice.Kind.TRANSDUCER) {
+                Text(
+                    "The active model is ${state.activeEngine.shortName}, which has no language setting: " +
+                        "this only takes effect with SenseVoice or Whisper.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
+            Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Stable language detection")
@@ -337,6 +372,12 @@ fun SettingsSheet(
                 Switch(checked = state.quickPreview, onCheckedChange = controller::setQuickPreview)
             }
             Spacer(Modifier.height(16.dp))
+            // Where the keyboard role is missing, say so in the same place the other
+            // device settings live, rather than in a toast nobody reads twice.
+            if (!state.keyboardSupport.showsKeyboard) {
+                Spacer(Modifier.height(16.dp))
+                KeyboardUnavailableSection(state.keyboardSupport)
+            }
             MicrophoneSection(state, onSelect = controller::setInputDevice)
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -603,6 +644,29 @@ fun SettingsSheet(
 }
 
 /** Lists connected microphones, shows which one is live, and lets you pick one. */
+/**
+ * The keyboard feature this device cannot do, explained in full: what it is, why it
+ * isn't here, and whether anything could change that. Shown only where the
+ * Bluetooth stack has no HID Device profile to offer.
+ */
+@Composable
+private fun KeyboardUnavailableSection(support: com.voicepad.app.transmit.KeyboardSupport) {
+    Column {
+        Text("Type as a keyboard", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "Not available on this device",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
+        )
+        Text(
+            support.explanation(Build.MODEL, Build.VERSION.RELEASE).orEmpty(),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
 @Composable
 private fun MicrophoneSection(state: RecordingController.UiState, onSelect: (String?) -> Unit) {
     val colors = MaterialTheme.colorScheme

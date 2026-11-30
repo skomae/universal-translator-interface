@@ -202,6 +202,7 @@ fun VoicePadScreen(controller: RecordingController, conversation: ConversationCo
             onShare = { shareRecording(context, controller.store.audioFile(note), note.currentText) },
             onDelete = { confirmDeleteId = note.id },
             onTranslate = { controller.translateNow(note.id) },
+            onTranslateTo = { target -> controller.translateNoteTo(note.id, target) },
             onArchive = { if (note.archived) controller.unarchive(note.id) else controller.archive(listOf(note.id)) },
             onCopyText = ::copy,
             onType = if (state.transmitStatus == SinkStatus.CONNECTED) {
@@ -258,15 +259,18 @@ fun VoicePadScreen(controller: RecordingController, conversation: ConversationCo
                                 Icon(Icons.Default.Translate, contentDescription = "Conversation mode")
                             }
                         }
-                        KeyboardButton(controller, state, onRecordingBar = recording, onTypeLatest = {
-                            val latest = notes.filter { !it.archived && it.currentText.isNotBlank() }
-                                .maxByOrNull { it.createdAt }
-                            if (latest != null) {
-                                controller.typeNote(latest.id)
-                            } else {
-                                Quiet.toast(context, "No note to type yet.")
-                            }
-                        })
+                        // No keyboard role on this device: nothing to offer, and Settings says why.
+                        if (state.keyboardSupport.showsKeyboard) {
+                            KeyboardButton(controller, state, onRecordingBar = recording, onTypeLatest = {
+                                val latest = notes.filter { !it.archived && it.currentText.isNotBlank() }
+                                    .maxByOrNull { it.createdAt }
+                                if (latest != null) {
+                                    controller.typeNote(latest.id)
+                                } else {
+                                    Quiet.toast(context, "No note to type yet.")
+                                }
+                            })
+                        }
                         IconButton(onClick = { searchActive = true }) {
                             Icon(Icons.Default.Search, contentDescription = "Search")
                         }
@@ -513,6 +517,9 @@ fun VoicePadScreen(controller: RecordingController, conversation: ConversationCo
     }
     if (showExport) {
         ExportDialog(controller, onDismiss = { showExport = false })
+    }
+    if (state.pendingSend != null) {
+        KeyboardSendSheet(controller, state)
     }
     if (showCleanup) {
         CleanupDialog(controller, onDismiss = { showCleanup = false })
