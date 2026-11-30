@@ -22,9 +22,10 @@ class LlmPromptTest {
     }
 
     @Test
-    fun twoDistinctPresets() {
-        assertEquals(2, LlmPrompt.PRESETS.size)
+    fun threeDistinctPresets() {
+        assertEquals(3, LlmPrompt.PRESETS.size)
         assertEquals(LlmPrompt.CASUAL, LlmPrompt.presetFor(LlmPrompt.CASUAL.instruction))
+        assertEquals(LlmPrompt.PROFESSIONAL, LlmPrompt.presetFor(LlmPrompt.PROFESSIONAL.instruction))
         assertNull(LlmPrompt.presetFor("something else"))
     }
 
