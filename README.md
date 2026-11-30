@@ -14,3 +14,5 @@ utterances.
   <https://voicepad.fr1.x0t.cc>.
 - [`docs/wasm-plan.md`](docs/wasm-plan.md) — how the web version maps onto the
   Android architecture, and what is still open.
+- [`MANIFESTO.md`](MANIFESTO.md) — what VoicePad is for, the ten commitments it
+  is held to, and the current priorities.
