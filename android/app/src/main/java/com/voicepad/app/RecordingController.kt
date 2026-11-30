@@ -57,6 +57,9 @@ import com.voicepad.app.transcription.SpokenLanguage
 import com.voicepad.app.transcription.Transcript
 import com.voicepad.app.transmit.AutoSend
 import com.voicepad.app.transmit.KeyboardHost
+import com.voicepad.app.transmit.KeyboardSend
+import com.voicepad.app.transmit.KeyboardSendTimer
+import com.voicepad.app.transmit.PendingKeyboardSend
 import com.voicepad.app.transmit.ScanState
 import com.voicepad.app.transmit.KeyboardSupport
 import com.voicepad.app.transmit.SinkStatus
@@ -239,6 +242,16 @@ class RecordingController(
         val transmitHost: String? = null,
         /** Text is being transformed and/or typed on the paired host. */
         val isTyping: Boolean = false,
+        /** Which version a keyboard send types by default (tap to override in the interstitial). */
+        val keyboardSend: KeyboardSend = KeyboardSend.DEFAULT,
+        /** Seconds the keyboard-send interstitial waits before sending the default. */
+        val keyboardSendTimerSeconds: Int = KeyboardSendTimer.DEFAULT,
+        /** A keyboard send waiting for the user to pick a version or the timer to run out. */
+        val pendingSend: PendingKeyboardSend? = null,
+        /** The model's rewrite of [pendingSend], once computed; null while it loads. */
+        val pendingRewrite: String? = null,
+        /** True when a rewrite was asked for and the model failed (or isn't loaded). */
+        val pendingRewriteFailed: Boolean = false,
     ) {
         /** The model actually in use: Whisper turbo while background voices is on. */
         val activeEngine: EngineChoice get() = if (backgroundVoices) BACKGROUND_ENGINE else engineChoice
@@ -340,6 +353,10 @@ class RecordingController(
                 ?: LlmPrompt.CASUAL.instruction,
             autoSend = prefs.getString("autoSend", null)
                 ?.let { runCatching { AutoSend.valueOf(it) }.getOrNull() } ?: AutoSend.ON_COPY,
+            keyboardSend = prefs.getString("keyboardSend", null)
+                ?.let { runCatching { KeyboardSend.valueOf(it) }.getOrNull() } ?: KeyboardSend.DEFAULT,
+            keyboardSendTimerSeconds = prefs.getInt("keyboardSendTimerSeconds", KeyboardSendTimer.DEFAULT)
+                .coerceIn(KeyboardSendTimer.RANGE),
             recentPrompts = prefs.getString("recentPrompts", null)?.let { json ->
                 runCatching {
                     val array = JSONArray(json)
@@ -367,6 +384,7 @@ class RecordingController(
     private var llm: LlmEngine? = null
     private var llmLoadJob: Job? = null
     private var typingJob: Job? = null
+    private var pendingSendJob: Job? = null
     private val llmMutex = Mutex()
 
     /** One finished utterance (or chunk) of a live recording, with its translation. */
@@ -1969,8 +1987,12 @@ class RecordingController(
      * [stopTyping] to abandon that one.
      */
     fun typeText(text: String) {
-        val prompt = if (_state.value.autoSend == AutoSend.AFTER_LLM) _state.value.typePrompt else null
-        send(text, prompt, copyIfDisconnected = false)
+        if (_state.value.transmitStatus != SinkStatus.CONNECTED) return
+        beginKeyboardSend(
+            text,
+            noteId = null,
+            prompt = if (_state.value.keyboardSend == KeyboardSend.TRANSFORMED) _state.value.typePrompt else null,
+        )
     }
 
     /**
@@ -2018,7 +2040,6 @@ class RecordingController(
         Quiet.toast(context, message, long)
     }
 
-    /** Types a note's current text, saving the LLM rewrite so it can be shown with the note. */
     /**
      * Keyboard mode's note actions: types the note again on the computer, as dictated
      * ([prompt] null) or rewritten with [prompt]. Says so when no computer is connected yet.
@@ -2029,17 +2050,23 @@ class RecordingController(
             return false
         }
         val note = store.note(noteId) ?: return false
-        return send(note.currentText, prompt, copyIfDisconnected = false, noteId = noteId)
+        beginKeyboardSend(note.currentText, noteId, prompt)
+        return true
     }
 
-    /** Keyboard mode's tap on a note: types it the way auto-send would (prompt 1 with "after LLM"). */
+    /** Keyboard mode's tap on a note: types it the way the toggle prefers (prompt 1 with "Transformed"). */
     fun retypeNote(noteId: String): Boolean =
-        typeNoteWith(noteId, if (_state.value.autoSend == AutoSend.AFTER_LLM) _state.value.typePrompt else null)
+        typeNoteWith(noteId, if (_state.value.keyboardSend == KeyboardSend.TRANSFORMED) _state.value.typePrompt else null)
 
     fun typeNote(noteId: String): Boolean {
         val note = store.note(noteId) ?: return false
-        val prompt = if (_state.value.autoSend == AutoSend.AFTER_LLM) _state.value.typePrompt else null
-        return send(note.currentText, prompt, copyIfDisconnected = false, noteId = noteId)
+        if (_state.value.transmitStatus != SinkStatus.CONNECTED) return false
+        beginKeyboardSend(
+            note.currentText,
+            noteId,
+            if (_state.value.keyboardSend == KeyboardSend.TRANSFORMED) _state.value.typePrompt else null,
+        )
+        return true
     }
 
     private fun saveRewrite(noteId: String, text: String, instruction: String) {
@@ -2068,6 +2095,87 @@ class RecordingController(
     fun setAutoSend(mode: AutoSend) {
         prefs.edit { putString("autoSend", mode.name) }
         _state.update { it.copy(autoSend = mode) }
+    }
+
+    /**
+     * Starts the keyboard-send interstitial: shows the raw transcription and the
+     * model's rewrite side by side, then sends the toggle's default when the
+     * timer runs out (or immediately when the user taps a button). No-op unless a
+     * computer is connected and [text] is not blank.
+     */
+    private fun beginKeyboardSend(text: String, noteId: String?, prompt: String?) {
+        if (text.isBlank() || _state.value.transmitStatus != SinkStatus.CONNECTED) return
+        pendingSendJob?.cancel()
+        _state.update {
+            it.copy(
+                pendingSend = PendingKeyboardSend(text, noteId, prompt),
+                pendingRewrite = null,
+                pendingRewriteFailed = false,
+            )
+        }
+        val seconds = _state.value.keyboardSendTimerSeconds
+        pendingSendJob = scope.launch {
+            // Compute the rewrite eagerly (in parallel with the countdown) so it is
+            // ready to show, or mark it unavailable when there is no model to ask.
+            if (prompt != null) {
+                launch {
+                    val rewrite = try {
+                        interpret(text, prompt)
+                    } catch (e: CancellationException) {
+                        throw e
+                    }
+                    if (rewrite == null) {
+                        _state.update { it.copy(pendingRewriteFailed = true) }
+                    } else {
+                        _state.update { it.copy(pendingRewrite = rewrite) }
+                    }
+                }
+            }
+            delay(seconds * 1000L)
+            if (_state.value.pendingSend != null) commitKeyboardSend(_state.value.keyboardSend)
+        }
+    }
+
+    /** The buttons: send [choice] now, cancelling the countdown. */
+    fun chooseKeyboardSend(choice: KeyboardSend) {
+        pendingSendJob?.cancel()
+        pendingSendJob = null
+        scope.launch { commitKeyboardSend(choice) }
+    }
+
+    /** The sheet's dismiss: stop waiting and clear the interstitial. */
+    fun cancelKeyboardSend() {
+        pendingSendJob?.cancel()
+        pendingSendJob = null
+        _state.update { it.copy(pendingSend = null, pendingRewrite = null, pendingRewriteFailed = false) }
+    }
+
+    /** Copies and types [choice]'s version, then clears the interstitial. */
+    private suspend fun commitKeyboardSend(choice: KeyboardSend) {
+        val pending = _state.value.pendingSend ?: return
+        val rewrite = _state.value.pendingRewrite
+        val text = if (choice == KeyboardSend.TRANSFORMED) (rewrite ?: pending.original) else pending.original
+        context.getSystemService(ClipboardManager::class.java)
+            .setPrimaryClip(ClipData.newPlainText("VoicePad", text))
+        if (_state.value.transmitStatus == SinkStatus.CONNECTED) keyboard.type(text)
+        if (choice == KeyboardSend.TRANSFORMED && rewrite != null && rewrite != pending.original && pending.noteId != null) {
+            pending.prompt?.let { saveRewrite(pending.noteId, rewrite, it) }
+        }
+        toast(if (choice == KeyboardSend.TRANSFORMED) "Sent the transformed version" else "Sent the transcription")
+        _state.update { it.copy(pendingSend = null, pendingRewrite = null, pendingRewriteFailed = false) }
+    }
+
+    /** Which version a keyboard send types by default (the interstitial's countdown default). */
+    fun setKeyboardSend(mode: KeyboardSend) {
+        prefs.edit { putString("keyboardSend", mode.name) }
+        _state.update { it.copy(keyboardSend = mode) }
+    }
+
+    /** How long the keyboard-send interstitial waits before sending, clamped to the valid range. */
+    fun setKeyboardSendTimerSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(KeyboardSendTimer.RANGE)
+        prefs.edit { putInt("keyboardSendTimerSeconds", clamped) }
+        _state.update { it.copy(keyboardSendTimerSeconds = clamped) }
     }
 
     fun stopTyping() {

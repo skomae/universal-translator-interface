@@ -518,6 +518,9 @@ fun VoicePadScreen(controller: RecordingController, conversation: ConversationCo
     if (showExport) {
         ExportDialog(controller, onDismiss = { showExport = false })
     }
+    if (state.pendingSend != null) {
+        KeyboardSendSheet(controller, state)
+    }
     if (showCleanup) {
         CleanupDialog(controller, onDismiss = { showCleanup = false })
     }
