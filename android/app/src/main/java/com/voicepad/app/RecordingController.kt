@@ -166,6 +166,8 @@ class RecordingController(
         val copyWhenDone: Boolean = true,
         /** Start a new note automatically after a silence or every few minutes. */
         val autoSplit: AutoSplit = AutoSplit.DEFAULT,
+        /** The silence length for [autoSplit] when it is [AutoSplit.CUSTOM], in seconds. */
+        val customSilenceSeconds: Int? = null,
         /** Delete "No speech detected" notes and their audio once they are this old. */
         val autoDeleteEmpty: NoteCleanup.AutoAge = NoteCleanup.AutoAge.OFF,
         /** Compress notes' audio (WAV → AAC) once they are this old. */
@@ -314,6 +316,7 @@ class RecordingController(
                 ?.let { runCatching { NoteTapAction.valueOf(it) }.getOrNull() } ?: NoteTapAction.EDIT,
             autoSplit = prefs.getString("autoSplit", null)
                 ?.let { runCatching { AutoSplit.valueOf(it) }.getOrNull() } ?: AutoSplit.DEFAULT,
+            customSilenceSeconds = prefs.getInt("customSilenceSeconds", -1).takeIf { it > 0 },
             autoDeleteEmpty = prefs.getString("autoDeleteEmpty", null)
                 ?.let { runCatching { NoteCleanup.AutoAge.valueOf(it) }.getOrNull() } ?: NoteCleanup.AutoAge.OFF,
             autoCompress = prefs.getString("autoCompress", null)
@@ -1106,11 +1109,32 @@ class RecordingController(
         _state.update { it.copy(autoSplit = mode) }
     }
 
+    /**
+     * Sets a custom silence length (in seconds) and switches to [AutoSplit.CUSTOM].
+     * The value is clamped to a sane 1..3600 range before it is saved.
+     */
+    fun setCustomSilence(seconds: Int) {
+        val clamped = seconds.coerceIn(1, 3600)
+        prefs.edit {
+            putInt("customSilenceSeconds", clamped)
+            putString("autoSplit", AutoSplit.CUSTOM.name)
+        }
+        _state.update { it.copy(customSilenceSeconds = clamped, autoSplit = AutoSplit.CUSTOM) }
+    }
+
     /** Splits the note being recorded when the auto-split rule says so. */
     private fun maybeAutoSplit(s: LiveSession) {
         if (s !== session || !_state.value.isRecording) return
         val speaking = s.detector?.inSpeech ?: true
-        if (_state.value.autoSplit.shouldSplit(s.origin, recorder.sampleCount, speaking, s.lastVoiceAt, AudioRecorder.SAMPLE_RATE)) {
+        if (_state.value.autoSplit.shouldSplit(
+                s.origin,
+                recorder.sampleCount,
+                speaking,
+                s.lastVoiceAt,
+                AudioRecorder.SAMPLE_RATE,
+                _state.value.customSilenceSeconds,
+            )
+        ) {
             split()
         }
     }

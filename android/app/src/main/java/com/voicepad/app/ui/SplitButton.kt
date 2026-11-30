@@ -15,13 +15,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -42,6 +46,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -221,22 +226,70 @@ private fun AutoSplitMenu(
     state: RecordingController.UiState,
     modifier: Modifier,
     content: @Composable () -> Unit,
-) = DragUpMenu(
-    title = "Auto-split",
-    options = AutoSplit.entries,
-    selected = state.autoSplit,
-    label = { it.label },
-    onSelect = controller::setAutoSplit,
-    onTap = if (state.isRecording) {
-        { controller.split() }
-    } else {
-        null
-    },
-    description = "Split: tap to start a new note now; drag up or long-press to set auto-split " +
-        "(currently ${state.autoSplit.label})",
-    modifier = modifier,
-    content = content,
-)
+) {
+    var showCustomDialog by remember { mutableStateOf(false) }
+    DragUpMenu(
+        title = "Auto-split",
+        options = AutoSplit.entries,
+        selected = state.autoSplit,
+        label = {
+            if (it == AutoSplit.CUSTOM) "Custom \u2014 ${state.customSilenceSeconds ?: 0} s of silence"
+            else it.label
+        },
+        onSelect = { mode ->
+            if (mode == AutoSplit.CUSTOM) showCustomDialog = true else controller.setAutoSplit(mode)
+        },
+        onTap = if (state.isRecording) {
+            { controller.split() }
+        } else {
+            null
+        },
+        description = "Split: tap to start a new note now; drag up or long-press to set auto-split " +
+            "(currently ${state.autoSplit.label}" +
+            if (state.autoSplit == AutoSplit.CUSTOM) ", ${state.customSilenceSeconds ?: 0} s of silence" else "" +
+            ")",
+        modifier = modifier,
+        content = content,
+    )
+    if (showCustomDialog) {
+        CustomSplitDialog(
+            current = state.customSilenceSeconds ?: 3,
+            onSet = { n ->
+                controller.setCustomSilence(n)
+                showCustomDialog = false
+            },
+            onDismiss = { showCustomDialog = false },
+        )
+    }
+}
+
+/**
+ * Asks for the number of seconds of silence that [AutoSplit.CUSTOM] waits for.
+ * Invalid input is ignored: [onSet] is only called with a parseable number.
+ */
+@Composable
+private fun CustomSplitDialog(current: Int, onSet: (Int) -> Unit, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf(current.toString()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Custom silence") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text("Seconds of silence") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { text.toIntOrNull()?.let(onSet) }) { Text("Set") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
 
 /** The scissors with the auto-split badge, e.g. "3s". */
 @Composable
@@ -301,7 +354,8 @@ fun RowScope.SplitPad(controller: RecordingController, state: RecordingControlle
             ) {
                 SplitIcon(state, MaterialTheme.colorScheme.onSecondaryContainer)
                 Text(
-                    if (state.autoSplit == AutoSplit.OFF) "Split" else "Split · auto ${state.autoSplit.badge}",
+                    if (state.autoSplit == AutoSplit.OFF) "Split"
+                    else "Split · auto ${state.autoSplit.badge ?: "${state.customSilenceSeconds ?: 0}s"}",
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelLarge,
