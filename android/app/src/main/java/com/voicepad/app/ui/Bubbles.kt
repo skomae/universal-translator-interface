@@ -328,7 +328,7 @@ fun NoteBubble(
     }
 }
 
-/** Pinyin under a Mandarin transcript. */
+/** Pinyin above a Mandarin transcript, so it reads as annotation over the characters. */
 @Composable
 private fun PinyinLine(pinyin: String, color: Color, highlightTerms: List<String>) {
     Text(
@@ -336,7 +336,7 @@ private fun PinyinLine(pinyin: String, color: Color, highlightTerms: List<String
         color = color.copy(alpha = 0.85f),
         fontStyle = FontStyle.Italic,
         style = MaterialTheme.typography.bodyMedium,
-        modifier = Modifier.padding(top = 2.dp),
+        modifier = Modifier.padding(bottom = 2.dp),
     )
 }
 
@@ -394,16 +394,16 @@ internal fun TextWithTranslation(
         TextSimilarity.nearlySame(translation.english, text)
     ) {
         Column {
-            CaptionBodyText(text, color, highlightTerms)
             pinyin?.let { PinyinLine(it, color, highlightTerms) }
+            CaptionBodyText(text, color, highlightTerms)
         }
         return
     }
     val original: @Composable () -> Unit = {
         Column {
             translation.language?.let { LanguageLabel(LanguageTags.displayName(it), color) }
-            CaptionBodyText(text, color, highlightTerms)
             pinyin?.let { PinyinLine(it, color, highlightTerms) }
+            CaptionBodyText(text, color, highlightTerms)
         }
     }
     val english: @Composable () -> Unit = {
