@@ -69,16 +69,20 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.voicepad.app.RecordingController
 import com.voicepad.app.conversation.CaptionLines
 import com.voicepad.app.RecordingController.EngineStatus
+import com.voicepad.app.data.DiffSpan
 import com.voicepad.app.data.Note
 import com.voicepad.app.data.NoteSearch
 import com.voicepad.app.data.RevisionSource
 import com.voicepad.app.data.TranscriptionStatus
 import com.voicepad.app.data.NoteRewrite
 import com.voicepad.app.data.NoteTranslation
+import com.voicepad.app.data.TextDiff
 import com.voicepad.app.data.TextSimilarity
 import com.voicepad.app.data.TranslationStatus
 import com.voicepad.app.transcription.DeviceRomanizer
@@ -212,7 +216,7 @@ fun NoteBubble(
                 }
                 rewrite?.let { rw ->
                     HorizontalDivider(Modifier.padding(vertical = 8.dp), color = textColor.copy(alpha = 0.3f))
-                    RewriteSection(rw, textColor)
+                    RewriteSection(rw, textColor, bodyText)
                 }
                 if (!hasText || working) {
                     StatusLine(note, engineStatus, textColor, onRetranscribe)
@@ -455,16 +459,51 @@ private fun LanguageLabel(name: String, color: Color) {
     }
 }
 
+/**
+ * The difference between the spoken [original] and the model's [rewritten]
+ * text, as one annotated string: removed words struck through, added words
+ * highlighted, unchanged words plain. With nothing changed the rewrite is
+ * drawn without decoration.
+ */
+@Composable
+private fun DiffText(original: String, rewritten: String, color: Color, modifier: Modifier = Modifier) {
+    val spans = TextDiff.diff(original, rewritten)
+    if (spans.all { it is DiffSpan.Unchanged }) {
+        Text(rewritten, color = color, modifier = modifier)
+        return
+    }
+    val annotated = buildAnnotatedString {
+        spans.forEach { span ->
+            when (span) {
+                is DiffSpan.Unchanged -> append(span.text)
+                is DiffSpan.Removed -> withStyle(
+                    SpanStyle(
+                        color = color.copy(alpha = 0.55f),
+                        textDecoration = TextDecoration.LineThrough,
+                    ),
+                ) { append(span.text) }
+                is DiffSpan.Added -> withStyle(
+                    SpanStyle(
+                        background = color.copy(alpha = 0.22f),
+                        textDecoration = TextDecoration.Underline,
+                    ),
+                ) { append(span.text) }
+            }
+        }
+    }
+    Text(annotated, color = color, modifier = modifier)
+}
+
 /** The LLM's rewrite of a note, shown below the transcript like a translation. */
 @Composable
-private fun RewriteSection(rewrite: NoteRewrite, color: Color) {
+private fun RewriteSection(rewrite: NoteRewrite, color: Color, original: String) {
     Column {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 2.dp)) {
             Icon(Icons.Default.Keyboard, null, Modifier.size(12.dp), tint = color.copy(alpha = 0.7f))
             Spacer(Modifier.width(4.dp))
             Text((rewrite.prompt ?: "Rewritten").uppercase(), color = color.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
         }
-        Text(rewrite.text, color = color)
+        DiffText(original, rewrite.text, color)
     }
 }
 
@@ -609,7 +648,7 @@ private fun metadata(note: Note): String {
  * never change again.
  */
 @Composable
-private fun LiveTransformSection(transform: RecordingController.LiveTransform, color: Color) {
+private fun LiveTransformSection(transform: RecordingController.LiveTransform, color: Color, original: String) {
     val muted = color.copy(alpha = 0.7f)
     Column(Modifier.padding(top = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 2.dp)) {
@@ -634,7 +673,7 @@ private fun LiveTransformSection(transform: RecordingController.LiveTransform, c
             // grows: dots for "still working", a caret for "words arriving now".
             text.isEmpty() -> WaitingDots(color)
             else -> Row(verticalAlignment = Alignment.Bottom) {
-                Text(text, color = color)
+                DiffText(original, text, color)
                 when (status) {
                     RecordingController.LiveTransform.Status.WRITING -> WritingCaret(color)
                     RecordingController.LiveTransform.Status.WAITING -> WaitingDots(color)
@@ -706,7 +745,7 @@ fun LiveBubble(state: RecordingController.UiState) {
                 // Original (with its pinyin); the model's version takes the translation's place.
                 Column {
                     TextWithTranslation(state.liveText, null, colors.onSurface, emptyList(), onRetry = {})
-                    LiveTransformSection(state.liveTransform, colors.onSurface)
+                    LiveTransformSection(state.liveTransform, colors.onSurface, state.liveText)
                 }
             } else {
                 // Original, pinyin and English update together as you speak.
