@@ -53,11 +53,15 @@ import com.voicepad.app.transcription.ModelManager
 import com.voicepad.app.transcription.SherpaEngine
 import com.voicepad.app.transcription.SpeechDetector
 import com.voicepad.app.transcription.SpeechEngine
+import com.voicepad.app.transcription.SpokenLanguage
 import com.voicepad.app.transcription.Transcript
 import com.voicepad.app.transmit.AutoSend
 import com.voicepad.app.transmit.KeyboardHost
 import com.voicepad.app.transmit.ScanState
+import com.voicepad.app.transmit.KeyboardSupport
 import com.voicepad.app.transmit.SinkStatus
+import com.voicepad.app.transmit.probeKeyboardSupport
+import com.voicepad.app.transmit.quickKeyboardSupport
 import com.voicepad.app.transmit.createKeyboardSink
 import com.voicepad.app.ui.NoteTapAction
 import com.voicepad.app.ui.ThemeMode
@@ -198,6 +202,8 @@ class RecordingController(
         val errorMessage: String? = null,
         /** Microphones currently connected. */
         val inputDevices: List<InputDevice> = emptyList(),
+        /** Spoken language pinned for every utterance, or Auto to let the model decide. */
+        val spokenLanguage: SpokenLanguage = SpokenLanguage.AUTO,
         /** Chosen microphone's key; null means the phone picks (automatic). */
         val selectedInputKey: String? = null,
         /** Mic Android is actually recording from right now, if recording. */
@@ -212,6 +218,8 @@ class RecordingController(
         val finishingCount: Int = 0,
         /** Whether the phone is paired as a Bluetooth keyboard (type-as-keyboard). */
         val transmitStatus: SinkStatus = SinkStatus.UNAVAILABLE,
+        /** Whether this device can be a Bluetooth keyboard at all; false hides the button. */
+        val keyboardSupport: KeyboardSupport = KeyboardSupport.UNKNOWN,
         val transmitError: String? = null,
         /** Whether the optional LLM transform runs before typing. */
         val llmEnabled: Boolean = false,
@@ -294,6 +302,9 @@ class RecordingController(
                 ?: EngineChoice.PARAKEET_V3,
             autoRecordOnOpen = prefs.getBoolean("autoRecord", true),
             autoTranslate = prefs.getBoolean("autoTranslate", true),
+            spokenLanguage = runCatching {
+                SpokenLanguage.valueOf(prefs.getString("spokenLanguage", null) ?: SpokenLanguage.AUTO.name)
+            }.getOrDefault(SpokenLanguage.AUTO),
             backgroundVoices = prefs.getBoolean("backgroundVoices", false),
             copyWhenDone = prefs.getBoolean("copyWhenDone", true),
             themeMode = prefs.getString("theme", null)
@@ -383,7 +394,12 @@ class RecordingController(
         val pending = mutableListOf<Span>()
         val languages = mutableListOf<String>()
         val engines = mutableListOf<String>()
-        val segments = mutableListOf<LiveSegment>()
+        /**
+         * Finished utterances. Copy-on-write: the audio thread appends here while the
+         * live rewrite loop reads them, and a plain list threw
+         * ConcurrentModificationException mid-rewrite.
+         */
+        val segments = java.util.concurrent.CopyOnWriteArrayList<LiveSegment>()
         var tail = LiveSegment("", null)
         /** Where this note's audio ends; null while it is still being recorded. */
         var end: Int? = null
@@ -432,8 +448,30 @@ class RecordingController(
             _state.update { it.copy(activeInputName = recorder.routedDeviceName) }
         }
 
+        // Only offer "type as keyboard" where the Bluetooth stack has the keyboard role.
+        _state.update { it.copy(keyboardSupport = quickKeyboardSupport(context)) }
+        scope.launch {
+            val support = probeKeyboardSupport(context)
+            if (support != _state.value.keyboardSupport) {
+                Log.i(TAG, "keyboard support: $support")
+                _state.update { it.copy(keyboardSupport = support) }
+            }
+        }
+
         // Reflect the Bluetooth keyboard sink's state into the UI.
-        scope.launch { keyboard.state.collect { s -> _state.update { it.copy(transmitStatus = s.status, transmitError = s.error, transmitHost = s.host) } } }
+        scope.launch {
+            keyboard.state.collect { s ->
+                _state.update { it.copy(transmitStatus = s.status, transmitError = s.error, transmitHost = s.host) }
+                // A failed registration is the stack saying it has no keyboard role:
+                // ask again, which now answers from what that attempt recorded.
+                if (s.status == SinkStatus.FAILED) {
+                    val support = probeKeyboardSupport(context)
+                    if (support != _state.value.keyboardSupport) {
+                        _state.update { it.copy(keyboardSupport = support) }
+                    }
+                }
+            }
+        }
 
         // Translate whenever a note gets new text (transcription, edit, restore).
         scope.launch { store.notes.collect { processTranslations() } }
@@ -517,6 +555,17 @@ class RecordingController(
 
     private fun refreshInstalled() =
         _state.update { s -> s.copy(installedEngines = EngineChoice.entries.filter(models::isInstalled).toSet()) }
+
+    /**
+     * Pins the spoken language (or returns to Auto). The models take the language
+     * when they load, so a change reloads the engine.
+     */
+    fun setSpokenLanguage(language: SpokenLanguage) {
+        if (_state.value.spokenLanguage == language) return
+        prefs.edit { putString("spokenLanguage", language.name) }
+        _state.update { it.copy(spokenLanguage = language) }
+        loadEngine()
+    }
 
     fun setStableLanguage(enabled: Boolean) {
         prefs.edit { putBoolean("stableLanguage", enabled) }
@@ -649,15 +698,26 @@ class RecordingController(
         }
     }
 
-    private fun createEngine(choice: EngineChoice): SpeechEngine =
-        if (choice.kind == EngineChoice.Kind.AUTO) {
+    private fun createEngine(choice: EngineChoice): SpeechEngine {
+        val spoken = _state.value.spokenLanguage
+        return if (choice.kind == EngineChoice.Kind.AUTO) {
             AutoEngine(
-                parakeet = SherpaEngine(EngineChoice.PARAKEET_V3, models.directory(EngineChoice.PARAKEET_V3)),
-                senseVoice = SherpaEngine(EngineChoice.SENSE_VOICE, models.directory(EngineChoice.SENSE_VOICE)),
+                parakeet = SherpaEngine(
+                    EngineChoice.PARAKEET_V3,
+                    models.directory(EngineChoice.PARAKEET_V3),
+                    spoken,
+                ),
+                senseVoice = SherpaEngine(
+                    EngineChoice.SENSE_VOICE,
+                    models.directory(EngineChoice.SENSE_VOICE),
+                    spoken,
+                ),
+                forced = spoken,
             )
         } else {
-            SherpaEngine(choice, models.directory(choice))
+            SherpaEngine(choice, models.directory(choice), spoken)
         }
+    }
 
     /** The bundled voice-activity detector, or null if it can't load (then whole stretches are used). */
     private fun newDetector(): SpeechDetector? =
@@ -1754,6 +1814,43 @@ class RecordingController(
         scope.launch { translateNote(noteId) }
     }
 
+    /**
+     * Translates the note into [target] (an ISO code) because the user asked, and
+     * keeps that translation even if it isn't English: automatic translation to
+     * English leaves notes that were translated by hand alone.
+     */
+    fun translateNoteTo(noteId: String, target: String) {
+        scope.launch {
+            val note = store.note(noteId) ?: return@launch
+            val revision = note.revisions.lastOrNull()?.takeIf { it.text.isNotBlank() } ?: return@launch
+            store.update(noteId) {
+                it.copy(translation = NoteTranslation(revision.id, TranslationStatus.PENDING, target = target))
+            }
+            val outcome = try {
+                val from = revision.language?.takeIf { it.isNotBlank() }
+                    ?: translator.languageCandidates(revision.text).firstOrNull()?.first
+                    ?: "en"
+                val text = translator.translate(revision.text, from, target)
+                NoteTranslation(
+                    revisionId = revision.id,
+                    status = TranslationStatus.DONE,
+                    language = from,
+                    english = text,
+                    target = target,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                NoteTranslation(
+                    revision.id, TranslationStatus.FAILED,
+                    target = target,
+                    error = e.message ?: "Translation failed.",
+                )
+            }
+            store.update(noteId) { if (it.revisions.lastOrNull()?.id == revision.id) it.copy(translation = outcome) else it }
+        }
+    }
+
     /** Works through notes whose current text has no translation yet, one at a time. */
     private fun processTranslations() {
         if (!_state.value.autoTranslate || translateJob?.isActive == true) return
@@ -1761,7 +1858,11 @@ class RecordingController(
             while (_state.value.autoTranslate) {
                 val next = store.notes.value.firstOrNull {
                     val key = it.id + ":" + it.revisions.lastOrNull()?.id
-                    key !in translationTried && it.status == TranscriptionStatus.DONE && it.needsTranslation(MAX_AUTO_ATTEMPTS)
+                    // A translation the user asked for, into some other language, stays.
+                    val byHand = it.translation?.revisionId == it.revisions.lastOrNull()?.id &&
+                        it.translation?.target != "en"
+                    key !in translationTried && !byHand && it.status == TranscriptionStatus.DONE &&
+                        it.needsTranslation(MAX_AUTO_ATTEMPTS)
                 } ?: break
                 translationTried += next.id + ":" + next.revisions.lastOrNull()?.id
                 translateNote(next.id)

@@ -32,7 +32,12 @@ interface SpeechEngine {
 }
 
 /** One sherpa-onnx model. */
-class SherpaEngine(private val choice: EngineChoice, modelDir: File) : SpeechEngine {
+class SherpaEngine(
+    private val choice: EngineChoice,
+    modelDir: File,
+    /** Spoken language to force, or [SpokenLanguage.AUTO] to let the model decide. */
+    language: SpokenLanguage = SpokenLanguage.AUTO,
+) : SpeechEngine {
     override val grouping =
         if (choice.kind == EngineChoice.Kind.WHISPER) ChunkPlanner.Grouping.LONGEST_PAUSES
         else ChunkPlanner.Grouping.UTTERANCES
@@ -64,7 +69,7 @@ class SherpaEngine(private val choice: EngineChoice, modelDir: File) : SpeechEng
                 senseVoice = OfflineSenseVoiceModelConfig(
                     model = modelDir.listFiles()?.firstOrNull { it.name.endsWith(".int8.onnx") }?.absolutePath
                         ?: error("Model file missing in ${modelDir.name}"),
-                    language = "auto",
+                    language = language.senseVoice,
                     useInverseTextNormalization = true,
                 ),
                 tokens = tokens,
@@ -76,7 +81,8 @@ class SherpaEngine(private val choice: EngineChoice, modelDir: File) : SpeechEng
                 whisper = OfflineWhisperModelConfig(
                     encoder = find("encoder"),
                     decoder = find("decoder"),
-                    language = "",
+                    // Whisper takes an ISO tag; empty means detect.
+                    language = language.code.orEmpty(),
                     task = "transcribe",
                 ),
                 tokens = tokens,

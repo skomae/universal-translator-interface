@@ -64,11 +64,18 @@ data class NoteTranslation(
     val status: TranslationStatus,
     /** Detected language code, e.g. "zh", "fr", "es". */
     val language: String? = null,
+    /** The text of the translation, in [target]. (Named for the English case it began as.) */
     val english: String? = null,
     /** Pinyin for Mandarin, Latin letters for other non-Latin scripts. */
     val romanization: String? = null,
     val attempts: Int = 0,
     val error: String? = null,
+    /**
+     * ISO code this was translated into. "en" for the automatic translation to
+     * English; anything else only when the user picked a language by hand, which
+     * also keeps automatic translation from overwriting it.
+     */
+    val target: String = "en",
 )
 
 /** A recording plus the full history of its transcript. */

@@ -109,6 +109,9 @@ class BluetoothKeyboardSink(context: Context) : KeyboardSink {
     private val registrationTimeout = Runnable {
         if (_state.value.status == SinkStatus.REGISTERING) {
             stop()
+            // Remembered so the keyboard button and its Settings entry stop being offered:
+            // this stack has no keyboard role, and nothing but a firmware update adds one.
+            prefs.edit { putBoolean(NO_HID_PROFILE, true) }
             _state.value = SinkState(
                 SinkStatus.FAILED,
                 "This phone didn't enable Bluetooth keyboard mode. Its manufacturer may have " +
@@ -122,6 +125,8 @@ class BluetoothKeyboardSink(context: Context) : KeyboardSink {
             this@BluetoothKeyboardSink.registered = registered
             if (registered && _state.value.status == SinkStatus.REGISTERING) {
                 main.removeCallbacks(registrationTimeout)
+                // It works here after all: forget an earlier failed guess.
+                prefs.edit { remove(NO_HID_PROFILE) }
                 _state.value = SinkState(SinkStatus.ADVERTISING)
                 val pending = pendingConnect
                 pendingConnect = null
@@ -578,6 +583,9 @@ class BluetoothKeyboardSink(context: Context) : KeyboardSink {
         private const val PHONE_KEY_MS = 25L
         private const val REGISTRATION_TIMEOUT_MS = 10_000L
         private const val KNOWN_HOSTS = "knownHosts"
+
+        /** Set when registration proved this stack has no HID Device profile. */
+        private const val NO_HID_PROFILE = "noHidProfile"
         private const val CONNECT_TIMEOUT_MS = 15_000L
 
         /**

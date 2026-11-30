@@ -6,6 +6,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -107,6 +111,8 @@ fun NoteBubble(
     /** The search matched an earlier version, not the current text. */
     matchedInEarlierRevision: Boolean = false,
     onTranslate: () -> Unit = {},
+    /** Translate into a language the user picks (ISO code), or null when unavailable. */
+    onTranslateTo: ((String) -> Unit)? = null,
     onCopyText: (String) -> Unit = {},
     onArchive: () -> Unit = {},
     /** Types the note on the paired Bluetooth host (menu item and double-tap); null when not connected. */
@@ -165,6 +171,17 @@ fun NoteBubble(
         NoteTapAction.ARCHIVE -> onArchive
         NoteTapAction.DELETE -> onDelete
         NoteTapAction.NOTHING -> null
+    }
+
+    var pickTarget by remember { mutableStateOf(false) }
+    if (pickTarget) {
+        TranslateTargetSheet(
+            onPick = { target ->
+                pickTarget = false
+                onTranslateTo?.invoke(target)
+            },
+            onDismiss = { pickTarget = false },
+        )
     }
 
     breakdown?.let { WordBreakdownSheet(it, onDismiss = { breakdown = null }) }
@@ -236,6 +253,12 @@ fun NoteBubble(
                     }
                 } else if (hasText) {
                     MenuItem("Translate to English", Icons.Default.Translate) { menuOpen = false; onTranslate() }
+                }
+                if (hasText && onTranslateTo != null) {
+                    MenuItem("Translate to\u2026", Icons.Default.Translate) {
+                        menuOpen = false
+                        pickTarget = true
+                    }
                 }
                 if (hasText && isMandarin(bodyText, note.currentTranslation?.language)) {
                     MenuItem("Word breakdown", Icons.Default.Translate) {
@@ -503,6 +526,45 @@ private fun StatusLine(note: Note, engineStatus: EngineStatus, color: Color, onR
                 }
             }
             TranscriptionStatus.DONE -> {}
+        }
+    }
+}
+
+/** Languages offered by "Translate to…": the ones people dictating usually want. */
+private val TRANSLATE_TARGETS = listOf(
+    "en" to "English", "zh" to "中文 (简体)", "zh-Hant" to "中文 (繁體)", "ja" to "日本語", "ko" to "한국어",
+    "es" to "Español", "fr" to "Français", "de" to "Deutsch", "it" to "Italiano", "pt" to "Português",
+    "ru" to "Русский", "ar" to "العربية", "hi" to "हिन्दी", "th" to "ไทย", "vi" to "Tiếng Việt",
+    "id" to "Bahasa Indonesia", "ms" to "Bahasa Melayu", "tr" to "Türkçe", "nl" to "Nederlands",
+    "pl" to "Polski", "uk" to "Українська", "sv" to "Svenska", "da" to "Dansk", "fi" to "Suomi",
+    "no" to "Norsk", "cs" to "Čeština", "el" to "Ελληνικά", "he" to "עברית", "fa" to "فارسی",
+    "ur" to "اردو", "bn" to "বাংলা", "ta" to "தமிழ்", "ro" to "Română", "hu" to "Magyar",
+)
+
+/**
+ * Picks the language to translate a note into. The models are Google ML Kit's
+ * on-device packs, one per pair, downloaded the first time that pair is used.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun TranslateTargetSheet(onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            Text(
+                "Translate into",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            )
+            TRANSLATE_TARGETS.forEach { (code, name) ->
+                DropdownMenuItem(
+                    text = { Text(name) },
+                    trailingIcon = {
+                        Text(code, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    },
+                    onClick = { onPick(code) },
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+            }
         }
     }
 }
