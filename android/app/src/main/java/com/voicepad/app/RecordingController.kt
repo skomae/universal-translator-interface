@@ -487,6 +487,9 @@ class RecordingController(
             }
         }
 
+        // The keyboard's one-off news: the computer dropped it, it's back, or it gave up.
+        scope.launch { keyboard.notices.collect { toast(it, long = true) } }
+
         // Reflect the Bluetooth keyboard sink's state into the UI.
         scope.launch {
             keyboard.state.collect { s ->
