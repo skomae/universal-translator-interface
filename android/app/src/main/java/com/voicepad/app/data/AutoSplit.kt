@@ -54,6 +54,10 @@ enum class AutoSplit(val label: String, val badge: String?, val silenceSeconds: 
     private fun overdue(noteStart: Int, now: Int, rate: Int): Boolean =
         now - noteStart >= (everyMinutes!! * 60 + GRACE_SECONDS) * rate
 
+    /** The short badge for the scissors and status line; [CUSTOM] shows its seconds. */
+    fun badgeFor(customSeconds: Int?): String? =
+        badge ?: if (this == CUSTOM) customSeconds?.let { "${it}s" } else null
+
     companion object {
         /** Until the user picks one: a new note after each 3-second pause. */
         val DEFAULT = SILENCE_3S

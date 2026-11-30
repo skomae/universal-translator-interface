@@ -152,7 +152,7 @@ fun RecordBar(controller: RecordingController, state: RecordingController.UiStat
 
 /** Recording state and its badges in one line; [terse] drops the tap hints. */
 private fun statusText(state: RecordingController.UiState, terse: Boolean): String {
-    val auto = state.autoSplit.badge
+    val auto = state.autoSplit.badgeFor(state.customSilenceSeconds)
     val recording = if (state.keyboardMode) "Recording \u2192 keyboard" else "Recording"
     return when {
         state.isRecording && terse ->

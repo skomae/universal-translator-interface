@@ -296,7 +296,7 @@ private fun CustomSplitDialog(current: Int, onSet: (Int) -> Unit, onDismiss: () 
 private fun SplitIcon(state: RecordingController.UiState, tint: Color, size: androidx.compose.ui.unit.Dp = 24.dp) {
     Box {
         Icon(Icons.Default.ContentCut, contentDescription = null, tint = tint, modifier = Modifier.size(size))
-        state.autoSplit.badge?.let { badge ->
+        state.autoSplit.badgeFor(state.customSilenceSeconds)?.let { badge ->
             Text(
                 badge,
                 style = MaterialTheme.typography.labelSmall,
@@ -355,7 +355,7 @@ fun RowScope.SplitPad(controller: RecordingController, state: RecordingControlle
                 SplitIcon(state, MaterialTheme.colorScheme.onSecondaryContainer)
                 Text(
                     if (state.autoSplit == AutoSplit.OFF) "Split"
-                    else "Split · auto ${state.autoSplit.badge ?: "${state.customSilenceSeconds ?: 0}s"}",
+                    else "Split · auto ${state.autoSplit.badgeFor(state.customSilenceSeconds) ?: "custom"}",
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelLarge,
