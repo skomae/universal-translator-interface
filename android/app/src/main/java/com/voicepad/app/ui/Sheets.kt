@@ -259,6 +259,31 @@ private fun FinalPassSection(finalPass: FinalPass) {
             }
         }
     }
+    FinalPassLogRow(finalPass)
+}
+
+/** Debug totals of the final pass: how often each model's text was used, and which one corrections side with. */
+@Composable
+private fun FinalPassLogRow(finalPass: FinalPass) {
+    val stats by finalPass.log.stats.collectAsStateWithLifecycle()
+    if (stats.passes == 0 && stats.verdicts == 0) return
+    val context = LocalContext.current
+    Spacer(Modifier.height(8.dp))
+    Text("Final pass log", style = MaterialTheme.typography.labelLarge)
+    Text(
+        stats.describe(),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = {
+            val text = stats.describe() + "\n\n" + finalPass.log.text()
+            context.getSystemService(android.content.ClipboardManager::class.java)
+                .setPrimaryClip(android.content.ClipData.newPlainText("VoicePad final pass log", text))
+            android.widget.Toast.makeText(context, "Final pass log copied", android.widget.Toast.LENGTH_SHORT).show()
+        }) { Text("Copy log") }
+        TextButton(onClick = finalPass.log::clear) { Text("Clear") }
+    }
 }
 
 /** Delete "No speech detected" notes and/or compress audio once notes reach a chosen age. */

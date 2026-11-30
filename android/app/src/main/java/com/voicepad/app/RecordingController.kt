@@ -302,7 +302,10 @@ class RecordingController(
     private val recorder = AudioRecorder()
     private val models = ModelManager(context)
     /** Qwen3-ASR re-transcribing each finished note before it's copied (Settings > Final pass). */
-    val finalPass = FinalPass(context, models, scope)
+    val finalPass = FinalPass(context, models, scope).also { pass ->
+        // Which model the user's corrections side with, for the final-pass log.
+        store.onUserRevision = { note -> scope.launch(Dispatchers.IO) { pass.log.userCorrected(note) } }
+    }
     private val engineMutex = Mutex()
     private val inputs = AudioInputs(context)
     private val keyboard = createKeyboardSink(context)
@@ -968,7 +971,7 @@ class RecordingController(
         if (!finalPass.isActive) return
         val note = store.note(noteId) ?: return
         val file = store.audioFile(note)?.takeIf { it.exists() && it.extension == "wav" } ?: return
-        val outcome = finalPass.polish(noteId, seconds, live) {
+        val outcome = finalPass.polish(noteId, seconds, live, note.revisions.lastOrNull()?.engine) {
             withContext(Dispatchers.IO) {
                 val samples = WavFile.read(file)
                 if (note.backgroundVoices) AudioLevel.normalize(samples) else samples

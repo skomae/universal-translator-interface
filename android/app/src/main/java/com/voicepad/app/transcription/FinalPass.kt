@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 
 /** When the final pass runs. */
 enum class FinalPassMode(val label: String) {
@@ -89,6 +90,16 @@ object FinalPassCheck {
         return count
     }
 
+    /** [text] with a space either side of each Chinese character, kana and Hangul syllable. */
+    fun spaceCjk(text: String): String = buildString {
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            if (isCjk(cp)) append(' ').appendCodePoint(cp).append(' ') else appendCodePoint(cp)
+            i += Character.charCount(cp)
+        }
+    }
+
     private fun isCjk(cp: Int): Boolean {
         val script = Character.UnicodeScript.of(cp)
         return script == Character.UnicodeScript.HAN || script == Character.UnicodeScript.HIRAGANA ||
@@ -154,6 +165,9 @@ class FinalPass(
     private val engineMutex = Mutex()
     @Volatile private var engine: Qwen3AsrEngine? = null
     private var loadJob: Job? = null
+
+    /** Debug log of every final pass and of how the user corrected those notes (Settings shows totals). */
+    val log = FinalPassLog(File(appContext.filesDir, "final-pass-log.jsonl"))
 
     val isInstalled: Boolean get() = models.isInstalled(Qwen3AsrEngine.ARCHIVE)
 
@@ -243,11 +257,20 @@ class FinalPass(
      * (plus the read) whatever the model does, so the copy or keyboard send
      * is never held up for long.
      */
-    suspend fun polish(noteId: String, seconds: Double, live: String, audio: suspend () -> FloatArray): Outcome {
+    suspend fun polish(
+        noteId: String,
+        seconds: Double,
+        live: String,
+        liveEngine: String?,
+        audio: suspend () -> FloatArray,
+    ): Outcome {
         if (!isActive) return Outcome.Kept(null)
         val liveWords = FinalPassCheck.wordCount(live)
+        fun record(outcome: String, reason: String?, final: String? = null, elapsedMs: Long? = null) =
+            log.pass(noteId, outcome, reason, seconds, liveWords, live, liveEngine, final, elapsedMs)
         FinalPassCheck.skip(seconds, liveWords)?.let { why ->
             Log.i(TAG, "skipped (${"%.1f".format(seconds)} s, $liveWords live words): $why")
+            record(FinalPassLog.SKIPPED, why)
             // Silence isn't worth a message; a long note is.
             if (why == "long note") report("Kept live text: long note")
             return Outcome.Kept(why)
@@ -258,11 +281,13 @@ class FinalPass(
             prepare()
             Log.i(TAG, "not ready yet — live text used")
             report("Kept live text: model not ready yet")
+            record(FinalPassLog.NOT_READY, "model loading")
             return Outcome.NotReady
         }
         // The previous note's call is still running (it timed out): don't queue behind it.
         if (!engineMutex.tryLock()) {
             report("Kept live text: still busy with the last note")
+            record(FinalPassLog.KEPT, "busy")
             return Outcome.Kept("busy")
         }
         _state.update { it.copy(polishing = it.polishing + noteId) }
@@ -273,6 +298,7 @@ class FinalPass(
             _state.update { it.copy(polishing = it.polishing - noteId) }
             if (e is CancellationException) throw e
             Log.w(TAG, "couldn't read the note's audio", e)
+            record(FinalPassLog.KEPT, "audio unreadable")
             return Outcome.Kept("audio unreadable")
         }
         val started = System.nanoTime()
@@ -291,12 +317,20 @@ class FinalPass(
         } finally {
             _state.update { it.copy(polishing = it.polishing - noteId) }
         }
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
         val elapsed = seconds(System.nanoTime() - started)
         val length = "%.1f s".format(seconds)
         return when {
             outcome == null -> {
                 Log.i(TAG, "live text kept — took over ${TIMEOUT_MS / 1000} s on $length of audio")
                 report("Kept live text: too slow")
+                // Log what the model would have said, and how long it really took, once it's done.
+                work.invokeOnCompletion { error ->
+                    val late = (System.nanoTime() - started) / 1_000_000
+                    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+                    val text = if (error == null) work.getCompleted().text else null
+                    record(FinalPassLog.KEPT, "too slow", text, late)
+                }
                 Outcome.Kept("too slow")
             }
             outcome.isFailure -> {
@@ -304,6 +338,7 @@ class FinalPass(
                 if (e is CancellationException) throw e
                 Log.w(TAG, "live text kept — failed after $elapsed", e)
                 report("Kept live text: the final pass failed")
+                record(FinalPassLog.KEPT, "failed", elapsedMs = elapsedMs)
                 Outcome.Kept("failed")
             }
             else -> {
@@ -313,10 +348,12 @@ class FinalPass(
                 if (problem != null) {
                     Log.i(TAG, "live text kept — $problem (live $liveWords words, final $finalWords) after $elapsed on $length")
                     report("Kept live text: $problem")
+                    record(FinalPassLog.KEPT, problem, result.text, elapsedMs)
                     Outcome.Kept(problem)
                 } else {
                     Log.i(TAG, "final text used (live $liveWords words, final $finalWords) in $elapsed on $length")
                     report("Polished")
+                    record(FinalPassLog.POLISHED, null, result.text, elapsedMs)
                     Outcome.Polished(result)
                 }
             }
