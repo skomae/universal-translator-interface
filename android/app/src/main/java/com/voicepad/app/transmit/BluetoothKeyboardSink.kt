@@ -134,8 +134,16 @@ class BluetoothKeyboardSink(context: Context) : KeyboardSink {
                 if (pending != null) connect(pending) else reconnectLastHost()
             } else if (!registered && profile != null) {
                 // The system dropped our registration (e.g. another app took the HID slot).
+                // Release the proxy as well: start() treats a live proxy as "already
+                // running", so leaving it behind made the keyboard impossible to turn
+                // back on until the app restarted.
                 connected = null
-                _state.value = SinkState(SinkStatus.FAILED, "Bluetooth keyboard was unregistered.")
+                this@BluetoothKeyboardSink.registered = false
+                profile?.let(::closeProxy)
+                _state.value = SinkState(
+                    SinkStatus.FAILED,
+                    "Bluetooth keyboard was unregistered. Turn it back on to try again.",
+                )
             }
         }
 
@@ -185,7 +193,12 @@ class BluetoothKeyboardSink(context: Context) : KeyboardSink {
             _state.value = SinkState(SinkStatus.FAILED, "Turn on Bluetooth first.")
             return
         }
-        if (profile != null) return
+        // A proxy with a live registration, or one whose registration is still in
+        // flight, is already what this call would set up.
+        if (profile != null && (registered || _state.value.status == SinkStatus.REGISTERING)) return
+        // A proxy left over from a failed or unregistered attempt is stale: release it
+        // and register again instead of returning, or "turn keyboard on" does nothing.
+        profile?.let(::closeProxy)
         wanted = true
         _state.value = SinkState(SinkStatus.REGISTERING)
         main.postDelayed(registrationTimeout, REGISTRATION_TIMEOUT_MS)
@@ -471,8 +484,24 @@ class BluetoothKeyboardSink(context: Context) : KeyboardSink {
     private var bondReceiver: BroadcastReceiver? = null
 
     private fun unregisterBondReceiver() {
+        main.removeCallbacks(pairingTimeout)
         bondReceiver?.let { runCatching { context.unregisterReceiver(it) } }
         bondReceiver = null
+    }
+
+    /**
+     * Some hosts accept the pairing request and then never answer the user's
+     * confirmation: without this the UI would sit on "pairing…" forever and the
+     * bond receiver would stay registered for the life of the process.
+     */
+    private val pairingTimeout = Runnable {
+        val address = _scan.value.pairing ?: return@Runnable
+        unregisterBondReceiver()
+        _scan.value = _scan.value.copy(pairing = null)
+        _state.value = _state.value.copy(
+            error = "Pairing with ${nameOf(address)} timed out. Start again from the computer's " +
+                "Bluetooth settings, with VoicePad visible there.",
+        )
     }
 
     override fun pair(address: String): Boolean {
@@ -522,6 +551,7 @@ class BluetoothKeyboardSink(context: Context) : KeyboardSink {
         }
         if (started) {
             _scan.value = _scan.value.copy(pairing = address)
+            main.postDelayed(pairingTimeout, PAIR_TIMEOUT_MS)
         } else {
             unregisterBondReceiver()
         }
@@ -604,6 +634,9 @@ class BluetoothKeyboardSink(context: Context) : KeyboardSink {
         /** Set when registration proved this stack has no HID Device profile. */
         private const val NO_HID_PROFILE = "noHidProfile"
         private const val CONNECT_TIMEOUT_MS = 15_000L
+
+        /** How long a pairing attempt may sit unanswered before it is called off. */
+        private const val PAIR_TIMEOUT_MS = 60_000L
 
         /**
          * Standard boot-keyboard HID report descriptor: 8-byte input report
