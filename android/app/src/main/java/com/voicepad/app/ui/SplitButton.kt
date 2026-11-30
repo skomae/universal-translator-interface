@@ -228,14 +228,16 @@ private fun AutoSplitMenu(
     content: @Composable () -> Unit,
 ) {
     var showCustomDialog by remember { mutableStateOf(false) }
+    val currentLabel = when {
+        state.autoSplit != AutoSplit.CUSTOM -> state.autoSplit.label
+        state.customSilenceSeconds != null -> "Custom \u2014 ${state.customSilenceSeconds} s of silence"
+        else -> "Custom\u2026"
+    }
     DragUpMenu(
         title = "Auto-split",
         options = AutoSplit.entries,
         selected = state.autoSplit,
-        label = {
-            if (it == AutoSplit.CUSTOM) "Custom \u2014 ${state.customSilenceSeconds ?: 0} s of silence"
-            else it.label
-        },
+        label = { if (it == AutoSplit.CUSTOM) currentLabel else it.label },
         onSelect = { mode ->
             if (mode == AutoSplit.CUSTOM) showCustomDialog = true else controller.setAutoSplit(mode)
         },
@@ -245,9 +247,7 @@ private fun AutoSplitMenu(
             null
         },
         description = "Split: tap to start a new note now; drag up or long-press to set auto-split " +
-            "(currently ${state.autoSplit.label}" +
-            if (state.autoSplit == AutoSplit.CUSTOM) ", ${state.customSilenceSeconds ?: 0} s of silence" else "" +
-            ")",
+            "(currently $currentLabel)",
         modifier = modifier,
         content = content,
     )

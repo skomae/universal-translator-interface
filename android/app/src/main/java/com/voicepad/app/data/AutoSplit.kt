@@ -6,17 +6,17 @@ package com.voicepad.app.data
  */
 enum class AutoSplit(val label: String, val badge: String?, val silenceSeconds: Int?, val everyMinutes: Int?) {
     OFF("Off", null, null, null),
-    SILENCE_2S("After 2 s of silence", "2s", 2, null),
     SILENCE_1S("After 1 s of silence", "1s", 1, null),
-    SILENCE_4S("After 4 s of silence", "4s", 4, null),
-    CUSTOM("Custom\u2026", null, null, null),
+    SILENCE_2S("After 2 s of silence", "2s", 2, null),
     SILENCE_3S("After 3 s of silence", "3s", 3, null),
+    SILENCE_4S("After 4 s of silence", "4s", 4, null),
     SILENCE_5S("After 5 s of silence", "5s", 5, null),
     SILENCE_10S("After 10 s of silence", "10s", 10, null),
     SILENCE_30S("After 30 s of silence", "30s", 30, null),
     EVERY_5_MIN("Every 5 minutes", "5m", null, 5),
     EVERY_15_MIN("Every 15 minutes", "15m", null, 15),
-    EVERY_30_MIN("Every 30 minutes", "30m", null, 30);
+    EVERY_30_MIN("Every 30 minutes", "30m", null, 30),
+    CUSTOM("Custom\u2026", null, null, null);
 
     /**
      * Whether to split now. Positions are in samples at [rate].
