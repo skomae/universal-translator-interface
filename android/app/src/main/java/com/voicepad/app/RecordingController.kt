@@ -2357,7 +2357,15 @@ class RecordingController(
             try {
                 // The user's dictionary words, so the rewrite spells them their way.
                 val instruction = LlmPrompt.withVocabulary(prompt, dictionaries.activeWords())
-                withContext(Dispatchers.Default) { engine.transform(text, instruction) }.takeIf { it.isNotBlank() }
+                withContext(Dispatchers.Default) {
+                    val first = engine.transform(text, instruction)
+                    // The worked example came back instead of an edit: ask once more without it.
+                    if (LlmPrompt.isExampleEcho(first)) {
+                        engine.transformStream(text, instruction, withExample = false) { }
+                    } else {
+                        first
+                    }
+                }.takeIf { it.isNotBlank() }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {

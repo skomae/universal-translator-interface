@@ -81,7 +81,9 @@ class LlamaEngine private constructor(
             "transform: ${text.length} chars in, $tokens tokens out, ${reply.length} chars, " +
                 "${ms} ms" + if (ms > 0) " (${tokens * 1000 / ms} tok/s)" else "",
         )
-        reply.toString().trim()
+        // Small models (Gemma above all) like to put the worked example's sentence in
+        // front of the real edit; drop it unless the speaker said it.
+        LlmPrompt.stripExampleLeak(reply.toString().trim(), text)
     }
 
     override fun release() = LlamaJni.release(handle)

@@ -109,4 +109,44 @@ class LlmPromptTest {
         assertFalse(LlmPrompt.isExampleEcho(""))
         assertFalse(LlmPrompt.isExampleEcho("   "))
     }
+
+    @Test
+    fun dropsTheExampleSentenceTheModelPutInFront() {
+        val transcript = "Um this is a test. Oh yeah, it does. What is that thing? I wanna see if this works."
+        val reply = "So I think we should go now. This is a test. Oh yeah, it does. What is that thing? " +
+            "I want to see if this works."
+        assertEquals(
+            "This is a test. Oh yeah, it does. What is that thing? I want to see if this works.",
+            LlmPrompt.stripExampleLeak(reply, transcript),
+        )
+    }
+
+    @Test
+    fun dropsTheExampleWhereverItLands() {
+        assertEquals("This is a test.", LlmPrompt.stripExampleLeak("This is a test. So I think we should go now.", "this is a test"))
+        assertEquals("Hello there.", LlmPrompt.stripExampleLeak("so, I think we should go now!  hello there.", "hello there"))
+        assertEquals(
+            "Ship it today.",
+            LlmPrompt.stripExampleLeak("Um so I I think we should uh go now you know. Ship it today.", "ship it today"),
+        )
+    }
+
+    @Test
+    fun keepsTheSentenceWhenTheSpeakerSaidIt() {
+        val reply = "So I think we should go now. The car is outside."
+        assertEquals(reply, LlmPrompt.stripExampleLeak(reply, "so I think we should go now the car is outside"))
+        assertEquals(reply, LlmPrompt.stripExampleLeak(reply, "um I think we should go now, the car is outside"))
+    }
+
+    @Test
+    fun leavesAWholeEchoForTheRetry() {
+        // Nothing but the example: stays as it is so isExampleEcho triggers the retry.
+        assertEquals(LlmPrompt.EXAMPLE_OUT, LlmPrompt.stripExampleLeak(LlmPrompt.EXAMPLE_OUT, "this is a test"))
+    }
+
+    @Test
+    fun leavesOrdinaryRepliesAlone() {
+        val reply = "I think we should go to the store now."
+        assertEquals(reply, LlmPrompt.stripExampleLeak(reply, "I think we should go to the store now"))
+    }
 }
