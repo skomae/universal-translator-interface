@@ -443,6 +443,30 @@ button {
   background: rgba(255, 59, 48, 0.4);
 }
 
+/*
+ * One unified line: pinyin/romaji on top (it belongs above the characters),
+ * the transcript in the middle, the English meaning underneath. Class names
+ * are qualified with `.bubble` so the wide-screen 17px rule cannot win.
+ */
+.bubble p.bubble-roman {
+  margin-top: 4px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+.bubble p.bubble-text {
+  font-size: 16px;
+}
+.bubble p.bubble-trans {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  line-height: 1.45;
+  color: #c9c9d4;
+}
+
 .bubble.live {
   color: var(--muted);
   font-style: italic;
@@ -746,6 +770,29 @@ button {
 }
 .row-actions {
   margin-top: 10px;
+}
+
+.lang-choices {
+  display: flex;
+  gap: 8px;
+  margin: 10px 0 8px;
+}
+.lang-choice {
+  flex: 1;
+  padding: 9px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 14px;
+}
+.lang-choice:hover {
+  background: #1f1f26;
+}
+.lang-choice.active {
+  border-color: var(--red);
+  background: rgba(255, 59, 48, 0.14);
+  color: #fff;
 }
 
 .text-btn {

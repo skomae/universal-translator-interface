@@ -12,8 +12,12 @@ export interface Segment {
   start: number;
   end: number;
   text: string;
-  /** Spanish, when the demo's translate toggle was on for this segment. */
+  /** Pinyin (Chinese) or romaji (Japanese), tone marks and word spaces kept. */
+  roman?: string;
+  /** English translation of `text`, when the line was not English. */
   translation?: string;
+  /** Language this line was transcribed as. */
+  lang?: 'en' | 'zh' | 'ja';
 }
 
 export type NoteStatus = 'recording' | 'done' | 'failed';
@@ -123,7 +127,9 @@ export function notesToJson(notes: Note[]): Blob {
         start: s.start,
         end: s.end,
         text: s.text,
+        roman: s.roman ?? null,
         translation: s.translation ?? null,
+        lang: s.lang ?? null,
       })),
     })),
   };
