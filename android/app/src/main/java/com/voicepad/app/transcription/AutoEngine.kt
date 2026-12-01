@@ -16,10 +16,18 @@ package com.voicepad.app.transcription
 class AutoEngine(
     private val parakeet: SpeechEngine,
     private val senseVoice: SpeechEngine,
+    /** Pinned language: no routing or detecting, every utterance goes to that model. */
+    private val forced: SpokenLanguage = SpokenLanguage.AUTO,
 ) : SpeechEngine {
     override val grouping = ChunkPlanner.Grouping.UTTERANCES
 
     override fun transcribe(samples: FloatArray, languageHint: String?, preview: Boolean): Transcript {
+        // Pinned to a language: that model transcribes it, preview or not.
+        forced.code?.let { code ->
+            return if (code in EAST_ASIAN) senseVoice.transcribe(samples)
+            else parakeet.transcribe(samples).copy(language = code)
+        }
+
         // The live preview only needs SenseVoice: it covers every language the
         // Auto engine understands, and the full routing below is applied once
         // the utterance is committed.

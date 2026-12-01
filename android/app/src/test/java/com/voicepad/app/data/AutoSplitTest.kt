@@ -100,4 +100,35 @@ class AutoSplitTest {
         assertNull(AutoSplit.SILENCE_3S.waitLeft(0, s(60.0), null, r))
         assertNull(AutoSplit.EVERY_5_MIN.waitLeft(0, s(60.0), null, r))
     }
+
+    @Test
+    fun `1 second and 4 second silence split at the right samples`() {
+        val one = AutoSplit.SILENCE_1S
+        assertFalse(one.shouldSplit(0, s(10.9), false, s(10.0), r))  // 0.9 s quiet
+        assertTrue(one.shouldSplit(0, s(11.0), false, s(10.0), r))   // 1.0 s quiet
+        assertFalse(one.shouldSplit(0, s(11.0), true, s(10.0), r))   // talking again
+
+        val four = AutoSplit.SILENCE_4S
+        assertFalse(four.shouldSplit(0, s(13.9), false, s(10.0), r)) // 3.9 s quiet
+        assertTrue(four.shouldSplit(0, s(14.0), false, s(10.0), r))  // 4.0 s quiet
+        assertFalse(four.shouldSplit(0, s(14.0), true, s(10.0), r))  // talking again
+    }
+
+    @Test
+    fun `custom splits after the chosen number of seconds`() {
+        val m = AutoSplit.CUSTOM
+        assertFalse(m.shouldSplit(0, s(26.9), false, s(10.0), r, customSeconds = 17))
+        assertTrue(m.shouldSplit(0, s(27.0), false, s(10.0), r, customSeconds = 17))
+        assertFalse(m.shouldSplit(0, s(27.0), true, s(10.0), r, customSeconds = 17))
+        // Nothing said yet: never split, even with a custom length.
+        assertFalse(m.shouldSplit(0, s(300.0), false, null, r, customSeconds = 17))
+    }
+
+    @Test
+    fun `custom without a value or with a non-positive value never splits`() {
+        val m = AutoSplit.CUSTOM
+        assertFalse(m.shouldSplit(0, s(300.0), false, s(10.0), r))           // customSeconds null
+        assertFalse(m.shouldSplit(0, s(300.0), false, s(10.0), r, customSeconds = 0))
+        assertFalse(m.shouldSplit(0, s(300.0), false, s(10.0), r, customSeconds = -5))
+    }
 }

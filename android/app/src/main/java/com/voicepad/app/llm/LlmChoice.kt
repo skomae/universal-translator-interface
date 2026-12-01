@@ -13,7 +13,22 @@ enum class LlmChoice(
     val downloadUrl: String,
     val downloadSizeMb: Int,
     val inferenceRamGb: Double,
+    /** True for models that would otherwise spend the whole reply thinking. */
+    val noThinking: Boolean = false,
 ) {
+    /**
+     * Liquid AI's edge-first hybrid: 16 layers, 32k context, under 1 GB of RAM,
+     * no thinking mode to wait for. Strong instruction following for its size,
+     * which is what a rewrite needs.
+     */
+    LFM2_5_1_2B(
+        "LFM2.5 1.2B Instruct",
+        "LFM2.5 1.2B",
+        "LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
+        "https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct-GGUF/resolve/main/LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
+        731,
+        1.0,
+    ),
     QWEN_0_5B(
         "Qwen2.5 0.5B Instruct",
         "Qwen 0.5B",
@@ -37,6 +52,25 @@ enum class LlmChoice(
         "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
         1066,
         1.2,
+    ),
+    /** Qwen3.5's small tier: multilingual, Apache 2.0, thinks by default so the engine closes it. */
+    QWEN3_5_0_8B(
+        "Qwen3.5 0.8B Instruct",
+        "Qwen3.5 0.8B",
+        "Qwen3.5-0.8B-Q4_K_M.gguf",
+        "https://huggingface.co/PalatineVision/Qwen3.5-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf",
+        533,
+        0.8,
+        noThinking = true,
+    ),
+    QWEN3_5_2B(
+        "Qwen3.5 2B Instruct",
+        "Qwen3.5 2B",
+        "Qwen3.5-2B-Q4_K_M.gguf",
+        "https://huggingface.co/PalatineVision/Qwen3.5-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf",
+        1280,
+        1.6,
+        noThinking = true,
     );
 
     val approximateSize: String get() = "~$downloadSizeMb MB download"

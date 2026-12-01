@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -53,6 +54,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.voicepad.app.RecordingController
+import com.voicepad.app.transmit.KeyboardSend
+import com.voicepad.app.transmit.SinkStatus
 import kotlinx.coroutines.delay
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material3.IconButton
@@ -116,6 +119,13 @@ fun RecordBar(controller: RecordingController, state: RecordingController.UiStat
                     )
                     SplitButton(controller, state, Modifier)
                 }
+                if (state.keyboardMode && state.transmitStatus == SinkStatus.CONNECTED) {
+                    KeyboardSendToggle(
+                        controller,
+                        state,
+                        Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                    )
+                }
             }
         } else {
             Column(
@@ -147,6 +157,13 @@ fun RecordBar(controller: RecordingController, state: RecordingController.UiStat
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = if (compact) 2.dp else 6.dp, start = 12.dp, end = 12.dp),
                 )
+                if (state.keyboardMode && state.transmitStatus == SinkStatus.CONNECTED) {
+                    KeyboardSendToggle(
+                        controller,
+                        state,
+                        Modifier.padding(top = if (compact) 4.dp else 6.dp),
+                    )
+                }
             }
         }
     }
@@ -154,7 +171,7 @@ fun RecordBar(controller: RecordingController, state: RecordingController.UiStat
 
 /** Recording state and its badges in one line; [terse] drops the tap hints. */
 private fun statusText(state: RecordingController.UiState, terse: Boolean): String {
-    val auto = state.autoSplit.badge
+    val auto = state.autoSplit.badgeFor(state.customSilenceSeconds)
     val recording = if (state.keyboardMode) "Recording \u2192 keyboard" else "Recording"
     return when {
         state.isRecording && terse ->
@@ -165,6 +182,33 @@ private fun statusText(state: RecordingController.UiState, terse: Boolean): Stri
                 (if (auto != null) " · auto-split $auto" else "") + " — tap ■ to stop"
         terse -> "Not recording"
         else -> "Not recording — tap ● to start"
+    }
+}
+
+/** A compact, quiet "Send: Transcription / Transformed" chooser for keyboard mode. */
+@Composable
+private fun KeyboardSendToggle(
+    controller: RecordingController,
+    state: RecordingController.UiState,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier,
+    ) {
+        Text(
+            "Send:",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        KeyboardSend.entries.forEach { mode ->
+            FilterChip(
+                selected = state.keyboardSend == mode,
+                onClick = { controller.setKeyboardSend(mode) },
+                label = { Text(mode.label) },
+            )
+        }
     }
 }
 
