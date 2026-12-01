@@ -1,6 +1,8 @@
 package com.voicepad.app.data
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -60,6 +62,43 @@ class AutoSplitTest {
 
     @Test fun defaultsToThreeSecondsOfSilence() {
         org.junit.Assert.assertEquals(AutoSplit.SILENCE_3S, AutoSplit.DEFAULT)
+    }
+
+    // The marker beside the record button shows this draining.
+
+    @Test
+    fun `wait left drains through the pause and refills on the next word`() {
+        val m = AutoSplit.SILENCE_10S
+        assertEquals(1f, m.waitLeft(0, s(10.0), s(10.0), r)!!, 0.001f)   // word just heard
+        assertEquals(0.5f, m.waitLeft(0, s(15.0), s(10.0), r)!!, 0.001f) // 5 s of 10 quiet
+        assertEquals(0f, m.waitLeft(0, s(20.0), s(10.0), r)!!, 0.001f)   // split is due
+        assertEquals(1f, m.waitLeft(0, s(30.0), s(30.0), r)!!, 0.001f)   // spoke again: full
+    }
+
+    @Test
+    fun `wait left is full again right after a split`() {
+        val m = AutoSplit.SILENCE_3S
+        val noteStart = s(100.0) // the new note begins where the last word was heard
+        // A sample lands a hair after the word, so "full" is just under 1.
+        assertTrue(m.waitLeft(noteStart, noteStart + 1, noteStart, r)!! > 0.99f)
+    }
+
+    @Test
+    fun `wait left runs on the note's age for interval modes`() {
+        val m = AutoSplit.EVERY_5_MIN
+        // The interval counts from the note's start, so time already spent shows at once.
+        assertTrue(m.waitLeft(0, s(1.0), s(1.0), r)!! > 0.99f)
+        assertEquals(0.5f, m.waitLeft(0, s(150.0), s(1.0), r)!!, 0.001f) // half of 5 min
+        // Past the interval the split waits for a pause, so the bar sits empty.
+        assertEquals(0f, m.waitLeft(0, s(320.0), s(300.0), r)!!, 0.001f)
+    }
+
+    @Test
+    fun `no wait to show when there is no timer`() {
+        assertNull(AutoSplit.OFF.waitLeft(0, s(60.0), s(1.0), r))
+        // Nothing said yet: no split can happen, so no clock to show.
+        assertNull(AutoSplit.SILENCE_3S.waitLeft(0, s(60.0), null, r))
+        assertNull(AutoSplit.EVERY_5_MIN.waitLeft(0, s(60.0), null, r))
     }
 
     @Test

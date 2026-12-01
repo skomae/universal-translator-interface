@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -38,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,14 +79,18 @@ fun RecordBar(controller: RecordingController, state: RecordingController.UiStat
     }
     var level by remember { mutableFloatStateOf(0f) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    // How much of the auto-split wait is left (null: no timer running).
+    var splitWait by remember { mutableStateOf<Float?>(null) }
 
     LaunchedEffect(state.isRecording) {
         while (state.isRecording) {
             level = controller.level
             now = System.currentTimeMillis()
+            splitWait = controller.autoSplitWait
             delay(50)
         }
         level = 0f
+        splitWait = null
     }
 
     Surface(tonalElevation = 3.dp) {
@@ -98,7 +104,7 @@ fun RecordBar(controller: RecordingController, state: RecordingController.UiStat
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    RecordButton(controller, state, level, button, inner)
+                    RecordButtonWithMarker(controller, state, level, button, inner, splitWait)
                     Column(Modifier.width(64.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         ElapsedText(state, now)
                         LevelMeter(if (state.isRecording) level else 0f, Modifier.padding(top = 2.dp))
@@ -137,15 +143,11 @@ fun RecordBar(controller: RecordingController, state: RecordingController.UiStat
                         ElapsedText(state, now)
                         LevelMeter(if (state.isRecording) level else 0f, Modifier.padding(top = 4.dp))
                     }
-                    RecordButton(controller, state, level, button, inner)
+                    RecordButtonWithMarker(controller, state, level, button, inner, splitWait)
                     // Split: tap for a new note now; drag up or long-press for auto-split.
-                    // Sits on the same baseline as the level meter, so the scissors and the
-                    // bars read as one row of controls either side of the button.
-                    SplitButton(
-                        controller,
-                        state,
-                        Modifier.align(Alignment.Bottom).offset(y = if (compact) 4.dp else 6.dp),
-                    )
+                    // Centred on the same line as the button and the level meter, so the
+                    // scissors read as one row of controls either side of the button.
+                    SplitButton(controller, state, Modifier)
                 }
                 Text(
                     statusText(state, terse = compact),
@@ -236,6 +238,59 @@ private fun ErrorLine(message: String, onDismiss: () -> Unit) {
 }
 
 /** The round record/stop button, with the ring that moves with the voice while recording. */
+@Composable
+private fun RecordButtonWithMarker(
+    controller: RecordingController,
+    state: RecordingController.UiState,
+    level: Float,
+    button: Dp,
+    inner: Dp,
+    wait: Float?,
+) {
+    // The marker is drawn under the button rather than laid out under it: stacked in a
+    // column it made the whole bar taller, which pushed the split button and the level
+    // meter down with it. Drawn this way the row keeps exactly the height it had.
+    Box {
+        RecordButton(controller, state, level, button, inner)
+        AutoSplitMarker(
+            wait,
+            recordingColor(state),
+            width = button * 0.72f,
+            modifier = Modifier.align(Alignment.BottomCenter).offset(y = MarkerGap + MarkerHeight),
+        )
+    }
+}
+
+private val MarkerGap = 5.dp
+private val MarkerHeight = 3.dp
+
+/**
+ * A thin bar under the record button that drains as the auto-split wait runs out
+ * and fills again when the next word restarts it, so the next automatic note is
+ * never a surprise. While no timer is running it draws nothing at all.
+ */
+@Composable
+private fun AutoSplitMarker(wait: Float?, color: Color, width: Dp, modifier: Modifier = Modifier) {
+    Box(modifier.width(width).height(MarkerHeight)) {
+        if (wait != null) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+            )
+            Box(
+                Modifier
+                    .fillMaxWidth(wait.coerceIn(0f, 1f))
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(color)
+            )
+        }
+    }
+}
+
 @Composable
 private fun RecordButton(
     controller: RecordingController,

@@ -378,6 +378,20 @@ class RecordingController(
     /** Live input level 0..1, polled by the UI. */
     val level: Float get() = recorder.level
 
+    /**
+     * How much of the auto-split wait is left, polled by the UI for the marker
+     * beside the record button: 1 = the wait just started, 0 = the next note is
+     * due now. Null when no timer is running (auto-split off, not recording, or
+     * nothing said in this note yet).
+     */
+    val autoSplitWait: Float?
+        get() {
+            val current = session ?: return null
+            if (!_state.value.isRecording) return null
+            return _state.value.autoSplit
+                .waitLeft(current.origin, recorder.sampleCount, current.lastVoiceAt, AudioRecorder.SAMPLE_RATE)
+        }
+
     private var engine: SpeechEngine? = null
     private var loadJob: Job? = null
     private var preloadJob: Job? = null
