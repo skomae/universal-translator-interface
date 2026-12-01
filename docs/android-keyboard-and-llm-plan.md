@@ -1,6 +1,8 @@
 # VoicePad — Keyboard output & on-device LLM transformer (Android)
 
-Status: draft (planning only, no code yet).
+Status: **shipped** — Bluetooth HID keyboard mode, the on-device LLM transformer
+and the send interstitial are in `android/` (see `transmit/` and `llm/`). This
+document is the design record; the phases below were the plan it followed.
 
 ## Goal
 
