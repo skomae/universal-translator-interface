@@ -1,8 +1,9 @@
 # VoicePad — web demo (PWA)
 
 A browser/PWA version of VoicePad, built to show the full app's behaviour with
-the smallest English model that runs on-device: **Whisper tiny.en, 8-bit,
-~41 MB**. Everything — voice detection, transcription, notes, audio — stays in
+the smallest models that run on-device: **Whisper tiny** (~41 MB English, ~44 MB
+multilingual) and **Opus-MT** zh/ja → en for translation. Everything — voice
+detection, transcription, pinyin/romaji, translation, notes, audio — stays in
 the browser; no audio is uploaded.
 
 This is the spike from [`docs/wasm-plan.md`](../docs/wasm-plan.md), shipped far
@@ -27,6 +28,16 @@ pnpm build        # dist/, then served by the voicepad-web container
 - **Each finished utterance is transcribed as soon as its pause is detected**,
   and the sentence in progress is re-transcribed every 1.2 s into a dashed
   "live" bubble (the Android app's live preview tick).
+- **One unified line per utterance** (Settings → *Speech language*): pinyin for
+  Chinese or romaji for Japanese sits above the characters, the transcript
+  stays in the middle, and the English meaning sits underneath. No split screen
+  and no upside-down half — the same view for every language. English is just
+  the transcript; there is nothing to romanise or translate.
+- **Everything non-English is translated on the device** by Opus-MT
+  (zh→en or ja→en): the model downloads once, lazily, the first time a
+  non-English line is finished, then comes from the browser cache. Pinyin uses
+  pinyin-pro; romaji uses kuroshiro + kuromoji (the 17 MB dictionary is fetched
+  only when 日本語 is selected).
 - **Split** ends the current note at the instant of the tap and starts a new
   one without interrupting the stream.
 - **Notes** live in IndexedDB with their 16 kHz WAV: reopen, copy, download the
@@ -56,12 +67,21 @@ So the demo uses the smallest English-only ONNX model available for the
 browser, through [transformers.js](https://github.com/huggingface/transformers.js)
 (onnxruntime-web underneath):
 
-| | size |
+| Model | size |
 | --- | --- |
-| `encoder_model_quantized.onnx` | 10.1 MB |
-| `decoder_model_merged_quantized.onnx` | 30.7 MB |
+| `whisper-tiny.en` encoder q8 | 10.1 MB |
+| `whisper-tiny.en` decoder q8 | 30.7 MB |
 | tokenizer + configs | 2.3 MB |
-| **total** | **~43 MB** |
+| **English ASR total** | **~43 MB** |
+| `whisper-tiny` multilingual (zh/ja), same files | ~44 MB |
+| `opus-mt-zh-en` / `opus-mt-ja-en` q8 (per pair) | ~120 MB |
+| kuromoji dictionary (Japanese only) | 17 MB |
+
+The language is always explicit, never auto-detected: transformers.js treats an
+unset language as English and will happily read Mandarin as English, so the
+Settings switch is the source of truth. The English model stays English-only
+(it is the same size and better at English); choosing 中文 or 日本語 swaps in the
+multilingual tiny once and releases the old sessions.
 
 Alternatives considered: sherpa-onnx zipformer-en-20M (43 MB int8, but no
 browser build), Moonshine tiny int8 (70 MB), Whisper base.en (78 MB).
@@ -79,7 +99,9 @@ index.html          app shell
 src/main.ts         UI + session state machine (recorder → VAD → commits → notes)
 src/audio.ts        getUserMedia → AudioWorklet → 16 kHz frames, sample ring, file decode
 src/vad.ts          Silero VAD over onnxruntime-web + UtteranceTracker (ChunkPlanner port)
-src/asr.ts          SpeechEngine — whisper-tiny.en via transformers.js
+src/asr.ts          SpeechEngine — whisper-tiny(.en) via transformers.js
+src/romanize.ts     pinyin (pinyin-pro) and Hepburn romaji (kuroshiro)
+src/translate.ts    Opus-MT zh/ja → en via transformers.js, lazy + serialised
 src/notes.ts        IndexedDB note store (web subset of Note.kt)
 src/wav.ts          WAV writing, duration/date formatting
 scripts/            asset staging (Silero model, ort runtime), dist tidy
@@ -102,7 +124,9 @@ deploy/nginx.conf   static config used by the voicepad-web container
 | note + WAV storage | IndexedDB note + WAV blob |
 | foreground service | tab must stay open (no browser equivalent) |
 | Split | Split |
-| translation, romanisation, conversation mode, background voices | not in the demo |
+| translation (ML Kit) | Opus-MT zh/ja → en, downloaded once, on demand |
+| pinyin / romanisation (ICU + corrections) | pinyin-pro; kuroshiro + kuromoji |
+| conversation mode, background voices | not in the demo |
 
 ## Proving it stays on the device
 

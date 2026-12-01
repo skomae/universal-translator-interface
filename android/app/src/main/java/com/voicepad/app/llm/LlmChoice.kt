@@ -58,6 +58,27 @@ enum class LlmChoice(
         1066,
         1.2,
         "The most accurate; the biggest download.",
+    ),
+    /** Qwen3.5's small tier: multilingual, Apache 2.0, thinks by default so the engine closes it. */
+    QWEN3_5_0_8B(
+        "Qwen3.5 0.8B Instruct",
+        "Qwen3.5 0.8B",
+        "Qwen3.5-0.8B-Q4_K_M.gguf",
+        "https://huggingface.co/PalatineVision/Qwen3.5-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf",
+        533,
+        0.8,
+        "The newest small model: multilingual, and quick once thinking is off.",
+        noThinking = true,
+    ),
+    QWEN3_5_2B(
+        "Qwen3.5 2B Instruct",
+        "Qwen3.5 2B",
+        "Qwen3.5-2B-Q4_K_M.gguf",
+        "https://huggingface.co/PalatineVision/Qwen3.5-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf",
+        1280,
+        1.6,
+        "Qwen3.5's larger tier: better rewrites than the 0.8B, more RAM.",
+        noThinking = true,
     );
 
     val approximateSize: String get() = "~$downloadSizeMb MB download"

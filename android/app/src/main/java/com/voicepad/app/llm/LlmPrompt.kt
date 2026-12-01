@@ -15,7 +15,7 @@ object LlmPrompt {
      * speech, and nothing else. The speaker's own words stay as they said them.
      */
     val DICTATION = Preset(
-        "Clean dictation",
+        "Typical",
         "Remove filler sounds and words (um, uh, er, ah, hmm, and \"like\", \"you know\", \"I mean\" when used as filler), " +
             "stutters (\"I-I\", \"th-the\"), words said twice in a row by accident, and false starts the speaker abandoned or corrected. " +
             "Keep every other word exactly as spoken: don't rephrase, reorder, summarise or make it more formal. " +
@@ -30,7 +30,15 @@ object LlmPrompt {
             "and drop filler sounds and stutters. Keep the meaning, the words that matter and the language; don't add anything.",
     )
 
-    val PRESETS = listOf(DICTATION, CASUAL)
+    /** Clear, professional written text — still a faithful edit, not a rewrite. */
+    val PROFESSIONAL = Preset(
+        "Professional",
+        "Remove filler sounds, stutters, repeated words and false starts, and fix grammar, punctuation and capitalisation so it reads as clear, professional written text. " +
+            "Keep every word that carries meaning exactly as spoken: don't rephrase, reorder, summarise, add or drop words, or make it more formal. " +
+            "Keep names and specific words exactly as spoken.",
+    )
+
+    val PRESETS = listOf(DICTATION, PROFESSIONAL, CASUAL)
 
     /** Instructions of presets from earlier versions, and the preset now in their place. */
     private val LEGACY = mapOf(
@@ -81,6 +89,35 @@ object LlmPrompt {
         return isSubsequence(got, fold(EXAMPLE_OUT)) || isSubsequence(got, fold(EXAMPLE_IN))
     }
 
+    /**
+     * The example's sentence (or its input) as it turns up inside a real edit:
+     * small models such as Gemma often put it in front of the answer, as in
+     * "So I think we should go now. This is a test." Spacing, case, commas and
+     * the end mark vary; the words don't.
+     */
+    private val EXAMPLE_LEAK = Regex(
+        "(?i)(?:\\bum,?\\s+)?\\bso,?\\s+i(?:\\s+i)?\\s+think\\s+we\\s+should(?:\\s+uh,?)?\\s+go\\s+now" +
+            "(?:,?\\s+you\\s+know)?\\s*[.!?,;:\u2026]*\\s*",
+    )
+
+    /** What [EXAMPLE_LEAK] is about, folded: if the speaker said this, it stays. */
+    private val EXAMPLE_CORE = fold("think we should go now")
+
+    /**
+     * [reply] without the worked example's sentence wherever the model slipped it in,
+     * unless the speaker actually said it ([transcript] has the words). A reply that
+     * is nothing but the example is left alone: [isExampleEcho] catches that one, and
+     * the caller asks again without the example.
+     */
+    fun stripExampleLeak(reply: String, transcript: String): String {
+        if (fold(transcript).contains(EXAMPLE_CORE)) return reply
+        if (!EXAMPLE_LEAK.containsMatchIn(reply)) return reply
+        val stripped = EXAMPLE_LEAK.replace(reply, "").replace(Regex("[ \\t]{2,}"), " ").trim()
+        if (stripped.isEmpty() || !stripped.any { it.isLetterOrDigit() }) return reply
+        // The sentence after it now starts the reply: give it its capital back.
+        return stripped.replaceFirstChar { if (it.isLowerCase()) it.titlecaseChar() else it }
+    }
+
     /** Fewer characters than this and a reply is too short to be the example. */
     private const val MIN_ECHO_CHARS = 12
 
@@ -109,8 +146,8 @@ object LlmPrompt {
     fun system(instruction: String, text: String = ""): String =
         "You are a careful editor of voice transcripts. ${instruction.trim().ifEmpty { DICTATION.instruction }} " +
             (if (text.contains("Speaker ")) SPEAKER_RULES else "") +
-            "$TRANSCRIPT_ONLY The transcript arrives between $OPEN tags; reply with only the edited " +
-            "text, without the tags."
+            "$TRANSCRIPT_ONLY Reply in the same language as the transcript (if it is Mandarin, reply in Mandarin) and never translate. " +
+            "The transcript arrives between $OPEN tags; reply with only the edited text, without the tags."
 
     /**
      * The transcript as the model sees it: wrapped, so it can tell text from instructions.

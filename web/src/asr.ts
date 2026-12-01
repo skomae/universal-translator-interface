@@ -15,6 +15,7 @@
 
 import * as ort from 'onnxruntime-web';
 import type { AutomaticSpeechRecognitionPipeline } from '@huggingface/transformers';
+import type { SpeechLanguage } from './romanize';
 
 // Point onnxruntime's WASM runtime at our own /ort directory. transformers.js
 // imports the same onnxruntime-web build, so this covers the speech model too,
@@ -48,12 +49,34 @@ export interface ModelInfo {
   note: string;
 }
 
-export const MODEL: ModelInfo = {
-  id: 'onnx-community/whisper-tiny.en',
-  label: 'Whisper Tiny (English)',
-  sizeMB: 41,
-  note: 'Encoder + decoder, 8-bit quantised. English only, the smallest Whisper that runs in a browser.',
+/**
+ * English keeps the English-only model: it is the same size and more accurate
+ * than multilingual tiny on English. Chinese and Japanese use multilingual
+ * tiny and are told their language up front — transformers.js defaults an
+ * unspecified language to English rather than detecting it, so "auto" would
+ * silently transcribe Mandarin as English.
+ */
+const MULTILINGUAL: ModelInfo = {
+  id: 'onnx-community/whisper-tiny',
+  label: 'Whisper Tiny (multilingual)',
+  sizeMB: 44,
+  note: 'Encoder + decoder, 8-bit quantised. Chinese and Japanese, plus English.',
 };
+
+export const MODELS: Record<SpeechLanguage, ModelInfo> = {
+  en: {
+    id: 'onnx-community/whisper-tiny.en',
+    label: 'Whisper Tiny (English)',
+    sizeMB: 41,
+    note: 'English only, the smallest Whisper that runs in a browser.',
+  },
+  zh: MULTILINGUAL,
+  ja: MULTILINGUAL,
+};
+
+export function modelFor(lang: SpeechLanguage): ModelInfo {
+  return MODELS[lang];
+}
 
 export type Device = 'wasm' | 'webgpu';
 
@@ -71,9 +94,14 @@ export class SpeechEngine {
   private constructor(
     private pipe: AutomaticSpeechRecognitionPipeline,
     readonly device: Device,
+    readonly lang: SpeechLanguage,
   ) {}
 
-  static async load(onProgress: (p: LoadProgress) => void, device: Device = 'wasm'): Promise<SpeechEngine> {
+  static async load(
+    onProgress: (p: LoadProgress) => void,
+    device: Device = 'wasm',
+    lang: SpeechLanguage = 'en',
+  ): Promise<SpeechEngine> {
     if (device === 'webgpu' && !webgpuAvailable()) device = 'wasm';
 
     const totals = new Map<string, { loaded: number; total: number }>();
@@ -89,7 +117,7 @@ export class SpeechEngine {
     };
 
     const dtype = device === 'webgpu' ? 'fp16' : 'q8';
-    const pipe = await pipeline('automatic-speech-recognition', MODEL.id, {
+    const pipe = await pipeline('automatic-speech-recognition', modelFor(lang).id, {
       device,
       dtype,
       // Smaller peak heap while the sessions are built.
@@ -105,14 +133,14 @@ export class SpeechEngine {
       },
     });
 
-    return new SpeechEngine(pipe as AutomaticSpeechRecognitionPipeline, device);
+    return new SpeechEngine(pipe as AutomaticSpeechRecognitionPipeline, device, lang);
   }
 
   /**
    * Transcribes one utterance (≤25 s of 16 kHz mono audio). Short, near-silent
    * clips return "" instead of Whisper's usual invented text.
    */
-  async transcribe(samples: Float32Array): Promise<string> {
+  async transcribe(samples: Float32Array, lang: SpeechLanguage = this.lang): Promise<string> {
     if (samples.length < 1600) return '';
     let energy = 0;
     for (let i = 0; i < samples.length; i++) energy += samples[i] * samples[i];
@@ -122,8 +150,17 @@ export class SpeechEngine {
       chunk_length_s: 25,
       stride_length_s: 3,
       return_timestamps: false,
+      // The English model already commits to English; telling the multilingual
+      // one the language is what stops it reading Mandarin as English.
+      ...(lang === 'en' ? {} : { language: lang }),
+      task: 'transcribe',
     });
     return clean(out?.text ?? '');
+  }
+
+  /** Releases the ONNX sessions so a language switch does not hold two models. */
+  async dispose(): Promise<void> {
+    await (this.pipe as any).dispose?.();
   }
 }
 
@@ -136,6 +173,7 @@ function clean(text: string): string {
     /^\(.*\)$/,
     /^you$/i,
     /^thank you\.?$/i,
+    /^thank you for watching.*$/i,
     /^thanks for watching.*$/i,
     /^subtitles by.*$/i,
   ];

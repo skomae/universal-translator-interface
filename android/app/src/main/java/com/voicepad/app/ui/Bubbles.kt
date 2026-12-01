@@ -6,6 +6,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -65,16 +69,21 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.voicepad.app.RecordingController
 import com.voicepad.app.conversation.CaptionLines
 import com.voicepad.app.RecordingController.EngineStatus
+import com.voicepad.app.transcription.Qwen3AsrEngine
+import com.voicepad.app.data.DiffSpan
 import com.voicepad.app.data.Note
 import com.voicepad.app.data.NoteSearch
 import com.voicepad.app.data.RevisionSource
 import com.voicepad.app.data.TranscriptionStatus
 import com.voicepad.app.data.NoteRewrite
 import com.voicepad.app.data.NoteTranslation
+import com.voicepad.app.data.TextDiff
 import com.voicepad.app.data.TextSimilarity
 import com.voicepad.app.data.TranslationStatus
 import com.voicepad.app.transcription.DeviceRomanizer
@@ -107,6 +116,8 @@ fun NoteBubble(
     /** The search matched an earlier version, not the current text. */
     matchedInEarlierRevision: Boolean = false,
     onTranslate: () -> Unit = {},
+    /** Translate into a language the user picks (ISO code), or null when unavailable. */
+    onTranslateTo: ((String) -> Unit)? = null,
     onCopyText: (String) -> Unit = {},
     onArchive: () -> Unit = {},
     /** Types the note on the paired Bluetooth host (menu item and double-tap); null when not connected. */
@@ -120,6 +131,8 @@ fun NoteBubble(
      * and the long-press menu leads with the rewrites in [typePrompts].
      */
     keyboardMode: Boolean = false,
+    /** The final pass (Qwen3-ASR) is re-transcribing this note right now. */
+    polishing: Boolean = false,
     /** Rewrites offered in keyboard mode, as (label, instruction), most useful first. */
     typePrompts: List<Pair<String, String>> = emptyList(),
     /** Types the note as dictated (null) or rewritten with an instruction. */
@@ -167,6 +180,17 @@ fun NoteBubble(
         NoteTapAction.NOTHING -> null
     }
 
+    var pickTarget by remember { mutableStateOf(false) }
+    if (pickTarget) {
+        TranslateTargetSheet(
+            onPick = { target ->
+                pickTarget = false
+                onTranslateTo?.invoke(target)
+            },
+            onDismiss = { pickTarget = false },
+        )
+    }
+
     breakdown?.let { WordBreakdownSheet(it, onDismiss = { breakdown = null }) }
     Column(BubbleStartInset, horizontalAlignment = Alignment.End) {
         Box {
@@ -195,10 +219,22 @@ fun NoteBubble(
                 }
                 rewrite?.let { rw ->
                     HorizontalDivider(Modifier.padding(vertical = 8.dp), color = textColor.copy(alpha = 0.3f))
-                    RewriteSection(rw, textColor)
+                    RewriteSection(rw, textColor, bodyText)
                 }
                 if (!hasText || working) {
                     StatusLine(note, engineStatus, textColor, onRetranscribe)
+                }
+                if (polishing && hasText && !working) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                        CircularProgressIndicator(Modifier.size(12.dp), color = textColor, strokeWidth = 2.dp)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "Polishing with ${Qwen3AsrEngine.DISPLAY_NAME}…",
+                            color = textColor,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontStyle = FontStyle.Italic,
+                        )
+                    }
                 }
                 if (matchedInEarlierRevision) {
                     Text(
@@ -236,6 +272,12 @@ fun NoteBubble(
                     }
                 } else if (hasText) {
                     MenuItem("Translate to English", Icons.Default.Translate) { menuOpen = false; onTranslate() }
+                }
+                if (hasText && onTranslateTo != null) {
+                    MenuItem("Translate to\u2026", Icons.Default.Translate) {
+                        menuOpen = false
+                        pickTarget = true
+                    }
                 }
                 if (hasText && isMandarin(bodyText, note.currentTranslation?.language)) {
                     MenuItem("Word breakdown", Icons.Default.Translate) {
@@ -301,7 +343,7 @@ fun NoteBubble(
     }
 }
 
-/** Pinyin under a Mandarin transcript. */
+/** Pinyin above a Mandarin transcript, so it reads as annotation over the characters. */
 @Composable
 private fun PinyinLine(pinyin: String, color: Color, highlightTerms: List<String>) {
     Text(
@@ -309,7 +351,7 @@ private fun PinyinLine(pinyin: String, color: Color, highlightTerms: List<String
         color = color.copy(alpha = 0.85f),
         fontStyle = FontStyle.Italic,
         style = MaterialTheme.typography.bodyMedium,
-        modifier = Modifier.padding(top = 2.dp),
+        modifier = Modifier.padding(bottom = 2.dp),
     )
 }
 
@@ -367,16 +409,16 @@ internal fun TextWithTranslation(
         TextSimilarity.nearlySame(translation.english, text)
     ) {
         Column {
-            CaptionBodyText(text, color, highlightTerms)
             pinyin?.let { PinyinLine(it, color, highlightTerms) }
+            CaptionBodyText(text, color, highlightTerms)
         }
         return
     }
     val original: @Composable () -> Unit = {
         Column {
             translation.language?.let { LanguageLabel(LanguageTags.displayName(it), color) }
-            CaptionBodyText(text, color, highlightTerms)
             pinyin?.let { PinyinLine(it, color, highlightTerms) }
+            CaptionBodyText(text, color, highlightTerms)
         }
     }
     val english: @Composable () -> Unit = {
@@ -432,16 +474,51 @@ private fun LanguageLabel(name: String, color: Color) {
     }
 }
 
+/**
+ * The difference between the spoken [original] and the model's [rewritten]
+ * text, as one annotated string: removed words struck through, added words
+ * highlighted, unchanged words plain. With nothing changed the rewrite is
+ * drawn without decoration.
+ */
+@Composable
+private fun DiffText(original: String, rewritten: String, color: Color, modifier: Modifier = Modifier) {
+    val spans = TextDiff.diff(original, rewritten)
+    if (spans.all { it is DiffSpan.Unchanged }) {
+        Text(rewritten, color = color, modifier = modifier)
+        return
+    }
+    val annotated = buildAnnotatedString {
+        spans.forEach { span ->
+            when (span) {
+                is DiffSpan.Unchanged -> append(span.text)
+                is DiffSpan.Removed -> withStyle(
+                    SpanStyle(
+                        color = color.copy(alpha = 0.55f),
+                        textDecoration = TextDecoration.LineThrough,
+                    ),
+                ) { append(span.text) }
+                is DiffSpan.Added -> withStyle(
+                    SpanStyle(
+                        background = color.copy(alpha = 0.22f),
+                        textDecoration = TextDecoration.Underline,
+                    ),
+                ) { append(span.text) }
+            }
+        }
+    }
+    Text(annotated, color = color, modifier = modifier)
+}
+
 /** The LLM's rewrite of a note, shown below the transcript like a translation. */
 @Composable
-private fun RewriteSection(rewrite: NoteRewrite, color: Color) {
+private fun RewriteSection(rewrite: NoteRewrite, color: Color, original: String) {
     Column {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 2.dp)) {
             Icon(Icons.Default.Keyboard, null, Modifier.size(12.dp), tint = color.copy(alpha = 0.7f))
             Spacer(Modifier.width(4.dp))
             Text((rewrite.prompt ?: "Rewritten").uppercase(), color = color.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
         }
-        Text(rewrite.text, color = color)
+        DiffText(original, rewrite.text, color)
     }
 }
 
@@ -507,6 +584,45 @@ private fun StatusLine(note: Note, engineStatus: EngineStatus, color: Color, onR
     }
 }
 
+/** Languages offered by "Translate to…": the ones people dictating usually want. */
+private val TRANSLATE_TARGETS = listOf(
+    "en" to "English", "zh" to "中文 (简体)", "zh-Hant" to "中文 (繁體)", "ja" to "日本語", "ko" to "한국어",
+    "es" to "Español", "fr" to "Français", "de" to "Deutsch", "it" to "Italiano", "pt" to "Português",
+    "ru" to "Русский", "ar" to "العربية", "hi" to "हिन्दी", "th" to "ไทย", "vi" to "Tiếng Việt",
+    "id" to "Bahasa Indonesia", "ms" to "Bahasa Melayu", "tr" to "Türkçe", "nl" to "Nederlands",
+    "pl" to "Polski", "uk" to "Українська", "sv" to "Svenska", "da" to "Dansk", "fi" to "Suomi",
+    "no" to "Norsk", "cs" to "Čeština", "el" to "Ελληνικά", "he" to "עברית", "fa" to "فارسی",
+    "ur" to "اردو", "bn" to "বাংলা", "ta" to "தமிழ்", "ro" to "Română", "hu" to "Magyar",
+)
+
+/**
+ * Picks the language to translate a note into. The models are Google ML Kit's
+ * on-device packs, one per pair, downloaded the first time that pair is used.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun TranslateTargetSheet(onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            Text(
+                "Translate into",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            )
+            TRANSLATE_TARGETS.forEach { (code, name) ->
+                DropdownMenuItem(
+                    text = { Text(name) },
+                    trailingIcon = {
+                        Text(code, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    },
+                    onClick = { onPick(code) },
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun MenuItem(
     label: String,
@@ -547,7 +663,7 @@ private fun metadata(note: Note): String {
  * never change again.
  */
 @Composable
-private fun LiveTransformSection(transform: RecordingController.LiveTransform, color: Color) {
+private fun LiveTransformSection(transform: RecordingController.LiveTransform, color: Color, original: String) {
     val muted = color.copy(alpha = 0.7f)
     Column(Modifier.padding(top = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 2.dp)) {
@@ -572,7 +688,7 @@ private fun LiveTransformSection(transform: RecordingController.LiveTransform, c
             // grows: dots for "still working", a caret for "words arriving now".
             text.isEmpty() -> WaitingDots(color)
             else -> Row(verticalAlignment = Alignment.Bottom) {
-                Text(text, color = color)
+                DiffText(original, text, color)
                 when (status) {
                     RecordingController.LiveTransform.Status.WRITING -> WritingCaret(color)
                     RecordingController.LiveTransform.Status.WAITING -> WaitingDots(color)
@@ -644,7 +760,7 @@ fun LiveBubble(state: RecordingController.UiState) {
                 // Original (with its pinyin); the model's version takes the translation's place.
                 Column {
                     TextWithTranslation(state.liveText, null, colors.onSurface, emptyList(), onRetry = {})
-                    LiveTransformSection(state.liveTransform, colors.onSurface)
+                    LiveTransformSection(state.liveTransform, colors.onSurface, state.liveText)
                 }
             } else {
                 // Original, pinyin and English update together as you speak.

@@ -1,0 +1,8 @@
+# The iOS and macOS apps live in their own private repo (remote `apple`,
+# skomae/voicepad-apple). This repo is public, so keep them out of it even
+# when both are checked out into the same working tree. Config/Local.xcconfig
+# in particular holds local signing settings.
+/Config/
+/VoicePad/
+/VoicePad.xcodeproj/
+/VoicePadWidgets/

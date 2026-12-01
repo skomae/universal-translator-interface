@@ -131,6 +131,15 @@
       </div>
       <div class="sheet-body" id="settingsBody">
         <section class="setting">
+          <h3>Speech language</h3>
+          <div class="lang-choices" role="group" aria-label="Speech language">
+            <button class="lang-choice" type="button" data-lang="en" aria-pressed="true">English</button>
+            <button class="lang-choice" type="button" data-lang="zh" aria-pressed="false">中文</button>
+            <button class="lang-choice" type="button" data-lang="ja" aria-pressed="false">日本語</button>
+          </div>
+          <p class="subtle">Pinyin or romaji sits above the line, the English meaning below. All three run on this device; the translation model downloads once, the first time a non-English line is finished.</p>
+        </section>
+        <section class="setting">
           <h3>Transcription model</h3>
           <p class="setting-value" id="modelName">Whisper Tiny (English)</p>
           <p class="subtle" id="modelDetail">~41 MB one-time download · runs entirely in this browser</p>
@@ -154,7 +163,7 @@
             <button class="text-btn danger" id="clearAllBtn">Delete all notes</button>
           </div>
         </section>
-        <p class="subtle foot">VoicePad web demo · transcription only. Translation, romanisation and speaker handling come later.</p>
+        <p class="subtle foot">VoicePad web demo · on-device transcription, pinyin/romaji and English translation. Everything stays in this tab.</p>
       </div>
     </div>
 

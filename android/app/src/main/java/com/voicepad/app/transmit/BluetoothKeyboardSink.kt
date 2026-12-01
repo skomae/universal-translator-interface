@@ -21,8 +21,11 @@ import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 
@@ -77,6 +80,28 @@ class BluetoothKeyboardSink(context: Context) : KeyboardSink {
     private val _scan = MutableStateFlow(ScanState())
     override val scan: StateFlow<ScanState> = _scan.asStateFlow()
 
+    private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    override val notices: SharedFlow<String> = _notices.asSharedFlow()
+
+    /** True once registration has worked in this process (so a later hang isn't "no HID profile"). */
+    @Volatile
+    private var everRegistered = false
+
+    /**
+     * The computer that dropped us and that we're trying to get back, or null.
+     * Set by [hostLost]; cleared when it (or anything) connects, or we give up.
+     */
+    @Volatile
+    private var reconnectTo: String? = null
+
+    /** How many reconnect tries [reconnectTo] has had, for [ReconnectPolicy]. */
+    private var reconnectAttempt = 0
+
+    private val reconnectRunnable = Runnable { attemptReconnect() }
+
+    /** Times the registration was dropped and redone in a row (reset once it registers). */
+    private var reregisterAttempts = 0
+
     /**
      * A host to connect to once the keyboard is registered, or once the
      * current host has disconnected (switching computers).
@@ -89,8 +114,14 @@ class BluetoothKeyboardSink(context: Context) : KeyboardSink {
     private var connectingTo: String? = null
 
     private val connectTimeout = Runnable {
-        val name = connectingTo?.let(::nameOf) ?: return@Runnable
+        val address = connectingTo ?: return@Runnable
+        val name = nameOf(address)
         connectingTo = null
+        // A reconnect try that didn't land: quietly wait and try again.
+        if (address == reconnectTo) {
+            scheduleReconnect()
+            return@Runnable
+        }
         _scan.value = _scan.value.copy(pairing = null)
         if (_state.value.status == SinkStatus.ADVERTISING) {
             _state.value = SinkState(
@@ -108,7 +139,17 @@ class BluetoothKeyboardSink(context: Context) : KeyboardSink {
      */
     private val registrationTimeout = Runnable {
         if (_state.value.status == SinkStatus.REGISTERING) {
+            val worked = everRegistered
             stop()
+            if (worked) {
+                // It registered fine earlier in this session, so the profile exists:
+                // this was a re-registration after a reset that didn't come back.
+                _state.value = SinkState(SinkStatus.FAILED, "Bluetooth keyboard stopped responding. Turn it on again.")
+                return@Runnable
+            }
+            // Remembered so the keyboard button and its Settings entry stop being offered:
+            // this stack has no keyboard role, and nothing but a firmware update adds one.
+            prefs.edit { putBoolean(NO_HID_PROFILE, true) }
             _state.value = SinkState(
                 SinkStatus.FAILED,
                 "This phone didn't enable Bluetooth keyboard mode. Its manufacturer may have " +
@@ -122,14 +163,36 @@ class BluetoothKeyboardSink(context: Context) : KeyboardSink {
             this@BluetoothKeyboardSink.registered = registered
             if (registered && _state.value.status == SinkStatus.REGISTERING) {
                 main.removeCallbacks(registrationTimeout)
+                everRegistered = true
+                reregisterAttempts = 0
+                // It works here after all: forget an earlier failed guess.
+                prefs.edit { remove(NO_HID_PROFILE) }
                 _state.value = SinkState(SinkStatus.ADVERTISING)
                 val pending = pendingConnect
                 pendingConnect = null
                 if (pending != null) connect(pending) else reconnectLastHost()
             } else if (!registered && profile != null) {
-                // The system dropped our registration (e.g. another app took the HID slot).
+                // The system dropped our registration (a Bluetooth stack reset, or another
+                // app took the HID slot). Register again and get the computer back, rather
+                // than sitting broken until the app is restarted.
+                val host = connected?.address ?: reconnectTo ?: connectingTo
                 connected = null
-                _state.value = SinkState(SinkStatus.FAILED, "Bluetooth keyboard was unregistered.")
+                connectingTo = null
+                main.removeCallbacks(connectTimeout)
+                cancelReconnect()
+                if (wanted && reregisterAttempts < MAX_REREGISTER_ATTEMPTS) {
+                    reregisterAttempts++
+                    if (host != null) {
+                        pendingConnect = host
+                        _notices.tryEmit("Keyboard disconnected from ${nameOf(host)} \u2014 reconnecting\u2026")
+                    }
+                    _state.value = SinkState(SinkStatus.REGISTERING)
+                    main.removeCallbacks(registrationTimeout)
+                    main.postDelayed(registrationTimeout, REGISTRATION_TIMEOUT_MS)
+                    main.postDelayed({ if (wanted && !this@BluetoothKeyboardSink.registered) register() }, REREGISTER_DELAY_MS)
+                } else {
+                    _state.value = SinkState(SinkStatus.FAILED, "Bluetooth keyboard was unregistered. Turn it on again.")
+                }
             }
         }
 
@@ -140,19 +203,33 @@ class BluetoothKeyboardSink(context: Context) : KeyboardSink {
                     main.removeCallbacks(connectTimeout)
                     connectingTo = null
                     val name = nameOf(device.address)
+                    if (reconnectTo != null) {
+                        if (reconnectTo == device.address) _notices.tryEmit("Keyboard reconnected to $name.")
+                        cancelReconnect()
+                    }
                     remember(KnownHost(device.address, name, System.currentTimeMillis()))
                     if (_scan.value.pairing == device.address) _scan.value = _scan.value.copy(pairing = null)
                     _state.value = SinkState(SinkStatus.CONNECTED, host = name)
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
-                    if (connected == device) connected = null
-                    if (profile != null) {
+                    val dropped = connected?.address == device.address
+                    if (dropped) connected = null
+                    if (connected == null && profile != null) {
                         _state.value = SinkState(if (registered) SinkStatus.ADVERTISING else SinkStatus.IDLE)
                     }
                     // Switching computers: the old one is gone, connect the new one.
-                    pendingConnect?.let {
+                    val next = pendingConnect
+                    if (next != null) {
                         pendingConnect = null
-                        connect(it)
+                        connect(next)
+                    } else if (dropped && wanted) {
+                        // The computer dropped us (it slept, moved out of range, or let go).
+                        hostLost(device.address)
+                    } else if (device.address == reconnectTo && device.address == connectingTo) {
+                        // A reconnect try was refused: wait and try again.
+                        main.removeCallbacks(connectTimeout)
+                        connectingTo = null
+                        scheduleReconnect()
                     }
                 }
                 // CONNECTING / DISCONNECTING are transient; keep the current state.
@@ -179,8 +256,21 @@ class BluetoothKeyboardSink(context: Context) : KeyboardSink {
             _state.value = SinkState(SinkStatus.FAILED, "Turn on Bluetooth first.")
             return
         }
-        if (profile != null) return
+        if (profile != null) {
+            // The proxy survived but the registration didn't: register again instead of
+            // doing nothing (which used to leave keyboard mode dead until a restart).
+            if (!registered && _state.value.status != SinkStatus.REGISTERING) {
+                wanted = true
+                registerSystemReceiver()
+                _state.value = SinkState(SinkStatus.REGISTERING)
+                main.removeCallbacks(registrationTimeout)
+                main.postDelayed(registrationTimeout, REGISTRATION_TIMEOUT_MS)
+                register()
+            }
+            return
+        }
         wanted = true
+        registerSystemReceiver()
         _state.value = SinkState(SinkStatus.REGISTERING)
         main.postDelayed(registrationTimeout, REGISTRATION_TIMEOUT_MS)
         val listener = object : BluetoothProfile.ServiceListener {
@@ -200,9 +290,16 @@ class BluetoothKeyboardSink(context: Context) : KeyboardSink {
 
             override fun onServiceDisconnected(profileId: Int) {
                 if (profileId != HID_DEVICE) return
+                val host = connected?.address ?: reconnectTo
                 profile = null
                 registered = false
                 connected = null
+                cancelReconnect()
+                // Bluetooth went off (or its service restarted): reconnect when it's back.
+                if (wanted && host != null) {
+                    pendingConnect = host
+                    _notices.tryEmit("Keyboard disconnected from ${nameOf(host)}.")
+                }
                 if (_state.value.status != SinkStatus.FAILED) _state.value = SinkState(SinkStatus.IDLE)
             }
         }
@@ -234,6 +331,8 @@ class BluetoothKeyboardSink(context: Context) : KeyboardSink {
 
     override fun stop() {
         pendingConnect = null
+        cancelReconnect()
+        unregisterSystemReceiver()
         main.removeCallbacks(registrationTimeout)
         main.removeCallbacks(connectTimeout)
         connectingTo = null
@@ -347,6 +446,8 @@ class BluetoothKeyboardSink(context: Context) : KeyboardSink {
      * connected computer.
      */
     override fun connect(address: String): Boolean {
+        // Picking another computer replaces any reconnect in progress.
+        if (reconnectTo != null && reconnectTo != address) cancelReconnect()
         val hid = profile
         if (hid == null || !registered) {
             pendingConnect = address
@@ -381,6 +482,108 @@ class BluetoothKeyboardSink(context: Context) : KeyboardSink {
         }
         return ok
     }
+
+    // region Losing and regaining the computer
+
+    /**
+     * The computer at [address] dropped us, or stopped taking keystrokes: stop
+     * showing it as connected, say so, and try to get it back.
+     */
+    private fun hostLost(address: String) {
+        if (connected?.address == address) connected = null
+        if (profile != null) {
+            _state.value = SinkState(if (registered) SinkStatus.ADVERTISING else SinkStatus.IDLE)
+        }
+        if (!wanted) return
+        _notices.tryEmit("Keyboard disconnected from ${nameOf(address)} \u2014 reconnecting\u2026")
+        main.removeCallbacks(reconnectRunnable)
+        reconnectTo = address
+        reconnectAttempt = 0
+        scheduleReconnect()
+    }
+
+    /** Waits [ReconnectPolicy]'s next delay, then tries again; gives up when it runs out. */
+    private fun scheduleReconnect() {
+        main.removeCallbacks(reconnectRunnable)
+        val address = reconnectTo ?: return
+        val wait = ReconnectPolicy.delayFor(reconnectAttempt)
+        if (wait == null) {
+            reconnectTo = null
+            reconnectAttempt = 0
+            _notices.tryEmit(
+                "Couldn't reconnect to ${nameOf(address)}. Pick it in the keyboard menu, or connect " +
+                    "VoicePad from its Bluetooth settings.",
+            )
+            return
+        }
+        reconnectAttempt++
+        main.postDelayed(reconnectRunnable, wait)
+    }
+
+    private fun attemptReconnect() {
+        val address = reconnectTo ?: return
+        if (!wanted) return cancelReconnect()
+        if (connected != null) return cancelReconnect()
+        if (address !in bondedAddresses()) {
+            // Unpaired on either side meanwhile: nothing to reconnect to.
+            reconnectTo = null
+            _notices.tryEmit("${nameOf(address)} is no longer paired. Pair it again from the keyboard menu.")
+            return
+        }
+        // Not registered right now: connect() queues it for after registration.
+        if (!connect(address)) scheduleReconnect()
+        // Otherwise STATE_CONNECTED ends this; a refusal or the timeout schedules the next try.
+    }
+
+    private fun cancelReconnect() {
+        main.removeCallbacks(reconnectRunnable)
+        reconnectTo = null
+        reconnectAttempt = 0
+    }
+
+    /**
+     * Bluetooth-wide events the HID callback can miss: the link to the computer
+     * dropping (ACL), and Bluetooth being turned off and back on.
+     */
+    private var systemReceiver: BroadcastReceiver? = null
+
+    private fun registerSystemReceiver() {
+        if (systemReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                when (intent.action) {
+                    BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                        @Suppress("DEPRECATION")
+                        val device: BluetoothDevice = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE) ?: return
+                        val address = device.address
+                        if (connected?.address != address) return
+                        // The HID callback normally follows; if it doesn't, act on the link loss.
+                        main.postDelayed({ if (connected?.address == address) hostLost(address) }, ACL_GRACE_MS)
+                    }
+                    BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                        val on = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                        if (on == BluetoothAdapter.STATE_ON && wanted && profile == null) {
+                            // Bluetooth is back: register again (which reconnects the last computer).
+                            main.postDelayed({ if (wanted && profile == null) start() }, REREGISTER_DELAY_MS)
+                        }
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        systemReceiver = receiver
+    }
+
+    private fun unregisterSystemReceiver() {
+        systemReceiver?.let { runCatching { context.unregisterReceiver(it) } }
+        systemReceiver = null
+    }
+
+    // endregion
 
     // region Finding and pairing new computers
 
@@ -535,15 +738,33 @@ class BluetoothKeyboardSink(context: Context) : KeyboardSink {
         val between = if (phone) PHONE_KEY_MS else KEY_MS
         try {
             for (stroke in strokes) {
-                if (!send(hid, device, stroke)) return
-                delay(downUp)
-                if (!send(hid, device, null)) return
+                if (!send(hid, device, stroke) || run { delay(downUp); !send(hid, device, null) }) {
+                    reportFailed(hid, device)
+                    return
+                }
                 delay(between)
             }
         } finally {
             // Never leave a key held down on the host (it would auto-repeat),
             // even when typing is cancelled between key-down and key-up.
             withContext(NonCancellable) { send(hid, device, null) }
+        }
+    }
+
+    /**
+     * A keystroke didn't go through while we believed [device] was connected: the
+     * computer has gone without telling us (no disconnect callback). Drop the stale
+     * link so the keyboard stops showing as connected, then reconnect.
+     */
+    private fun reportFailed(hid: BluetoothHidDevice, device: BluetoothDevice) {
+        if (connected != device) return // already handled as a disconnect
+        main.post {
+            if (connected != device) return@post
+            try {
+                hid.disconnect(device)
+            } catch (_: SecurityException) {
+            }
+            hostLost(device.address)
         }
     }
 
@@ -578,7 +799,17 @@ class BluetoothKeyboardSink(context: Context) : KeyboardSink {
         private const val PHONE_KEY_MS = 25L
         private const val REGISTRATION_TIMEOUT_MS = 10_000L
         private const val KNOWN_HOSTS = "knownHosts"
+
+        /** Set when registration proved this stack has no HID Device profile. */
+        private const val NO_HID_PROFILE = "noHidProfile"
         private const val CONNECT_TIMEOUT_MS = 15_000L
+
+        /** Wait after a link drop for the HID callback before acting on the drop ourselves. */
+        private const val ACL_GRACE_MS = 1_500L
+
+        /** Pause before registering again after a reset (lets the stack settle). */
+        private const val REREGISTER_DELAY_MS = 1_000L
+        private const val MAX_REREGISTER_ATTEMPTS = 3
 
         /**
          * Standard boot-keyboard HID report descriptor: 8-byte input report

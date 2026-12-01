@@ -204,18 +204,20 @@ private fun TopPane(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Text(
-                when (state.transmitStatus) {
-                    SinkStatus.CONNECTED -> if (state.isTyping) "Typing…" else state.transmitHost ?: "Connected"
-                    SinkStatus.ADVERTISING, SinkStatus.REGISTERING -> "Keyboard waiting"
-                    else -> "Keyboard off"
-                },
-                style = MaterialTheme.typography.labelLarge,
-                color = subtle,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            KeyboardButton(controller, state, onTypeLatest = { controller.sendText(text, prompt = null) })
+            if (state.keyboardSupport.showsKeyboard) {
+                Text(
+                    when (state.transmitStatus) {
+                        SinkStatus.CONNECTED -> if (state.isTyping) "Typing…" else state.transmitHost ?: "Connected"
+                        SinkStatus.ADVERTISING, SinkStatus.REGISTERING -> "Keyboard waiting"
+                        else -> "Keyboard off"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = subtle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                KeyboardButton(controller, state, onTypeLatest = { controller.sendText(text, prompt = null) })
+            }
         }
 
         Row(Modifier.weight(1f).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {

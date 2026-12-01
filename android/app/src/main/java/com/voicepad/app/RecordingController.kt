@@ -48,23 +48,33 @@ import com.voicepad.app.transcription.ChunkPlanner
 import com.voicepad.app.transcription.ChunkPlanner.Span
 import com.voicepad.app.transcription.EngineChoice
 import com.voicepad.app.transcription.EnglishTranslator
+import com.voicepad.app.transcription.FinalPass
 import com.voicepad.app.transcription.LanguageTags
 import com.voicepad.app.transcription.ModelManager
 import com.voicepad.app.transcription.SherpaEngine
 import com.voicepad.app.transcription.SpeechDetector
 import com.voicepad.app.transcription.SpeechEngine
+import com.voicepad.app.transcription.SpokenLanguage
 import com.voicepad.app.transcription.Transcript
 import com.voicepad.app.transmit.AutoSend
 import com.voicepad.app.transmit.KeyboardHost
+import com.voicepad.app.transmit.KeyboardSend
+import com.voicepad.app.transmit.KeyboardSendTimer
+import com.voicepad.app.transmit.PendingKeyboardSend
 import com.voicepad.app.transmit.ScanState
+import com.voicepad.app.transmit.KeyboardSupport
 import com.voicepad.app.transmit.SinkStatus
+import com.voicepad.app.transmit.probeKeyboardSupport
+import com.voicepad.app.transmit.quickKeyboardSupport
 import com.voicepad.app.transmit.createKeyboardSink
 import com.voicepad.app.ui.NoteTapAction
 import com.voicepad.app.ui.ThemeMode
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -162,6 +172,8 @@ class RecordingController(
         val copyWhenDone: Boolean = true,
         /** Start a new note automatically after a silence or every few minutes. */
         val autoSplit: AutoSplit = AutoSplit.DEFAULT,
+        /** The silence length for [autoSplit] when it is [AutoSplit.CUSTOM], in seconds. */
+        val customSilenceSeconds: Int? = null,
         /** Delete "No speech detected" notes and their audio once they are this old. */
         val autoDeleteEmpty: NoteCleanup.AutoAge = NoteCleanup.AutoAge.OFF,
         /** Compress notes' audio (WAV → AAC) once they are this old. */
@@ -198,6 +210,8 @@ class RecordingController(
         val errorMessage: String? = null,
         /** Microphones currently connected. */
         val inputDevices: List<InputDevice> = emptyList(),
+        /** Spoken language pinned for every utterance, or Auto to let the model decide. */
+        val spokenLanguage: SpokenLanguage = SpokenLanguage.AUTO,
         /** Chosen microphone's key; null means the phone picks (automatic). */
         val selectedInputKey: String? = null,
         /** Mic Android is actually recording from right now, if recording. */
@@ -212,6 +226,8 @@ class RecordingController(
         val finishingCount: Int = 0,
         /** Whether the phone is paired as a Bluetooth keyboard (type-as-keyboard). */
         val transmitStatus: SinkStatus = SinkStatus.UNAVAILABLE,
+        /** Whether this device can be a Bluetooth keyboard at all; false hides the button. */
+        val keyboardSupport: KeyboardSupport = KeyboardSupport.UNKNOWN,
         val transmitError: String? = null,
         /** Whether the optional LLM transform runs before typing. */
         val llmEnabled: Boolean = false,
@@ -229,6 +245,16 @@ class RecordingController(
         val transmitHost: String? = null,
         /** Text is being transformed and/or typed on the paired host. */
         val isTyping: Boolean = false,
+        /** Which version a keyboard send types by default (tap to override in the interstitial). */
+        val keyboardSend: KeyboardSend = KeyboardSend.DEFAULT,
+        /** Seconds the keyboard-send interstitial waits before sending the default. */
+        val keyboardSendTimerSeconds: Int = KeyboardSendTimer.DEFAULT,
+        /** A keyboard send waiting for the user to pick a version or the timer to run out. */
+        val pendingSend: PendingKeyboardSend? = null,
+        /** The model's rewrite of [pendingSend], once computed; null while it loads. */
+        val pendingRewrite: String? = null,
+        /** True when a rewrite was asked for and the model failed (or isn't loaded). */
+        val pendingRewriteFailed: Boolean = false,
     ) {
         /** The model actually in use: Whisper turbo while background voices is on. */
         val activeEngine: EngineChoice get() = if (backgroundVoices) BACKGROUND_ENGINE else engineChoice
@@ -277,6 +303,11 @@ class RecordingController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val recorder = AudioRecorder()
     private val models = ModelManager(context)
+    /** Qwen3-ASR re-transcribing each finished note before it's copied (Settings > Final pass). */
+    val finalPass = FinalPass(context, models, scope).also { pass ->
+        // Which model the user's corrections side with, for the final-pass log.
+        store.onUserRevision = { note -> scope.launch(Dispatchers.IO) { pass.log.userCorrected(note) } }
+    }
     private val engineMutex = Mutex()
     private val inputs = AudioInputs(context)
     private val keyboard = createKeyboardSink(context)
@@ -294,6 +325,9 @@ class RecordingController(
                 ?: EngineChoice.PARAKEET_V3,
             autoRecordOnOpen = prefs.getBoolean("autoRecord", true),
             autoTranslate = prefs.getBoolean("autoTranslate", true),
+            spokenLanguage = runCatching {
+                SpokenLanguage.valueOf(prefs.getString("spokenLanguage", null) ?: SpokenLanguage.AUTO.name)
+            }.getOrDefault(SpokenLanguage.AUTO),
             backgroundVoices = prefs.getBoolean("backgroundVoices", false),
             copyWhenDone = prefs.getBoolean("copyWhenDone", true),
             themeMode = prefs.getString("theme", null)
@@ -303,6 +337,7 @@ class RecordingController(
                 ?.let { runCatching { NoteTapAction.valueOf(it) }.getOrNull() } ?: NoteTapAction.EDIT,
             autoSplit = prefs.getString("autoSplit", null)
                 ?.let { runCatching { AutoSplit.valueOf(it) }.getOrNull() } ?: AutoSplit.DEFAULT,
+            customSilenceSeconds = prefs.getInt("customSilenceSeconds", -1).takeIf { it > 0 },
             autoDeleteEmpty = prefs.getString("autoDeleteEmpty", null)
                 ?.let { runCatching { NoteCleanup.AutoAge.valueOf(it) }.getOrNull() } ?: NoteCleanup.AutoAge.OFF,
             autoCompress = prefs.getString("autoCompress", null)
@@ -326,6 +361,10 @@ class RecordingController(
                 ?: LlmPrompt.CASUAL.instruction,
             autoSend = prefs.getString("autoSend", null)
                 ?.let { runCatching { AutoSend.valueOf(it) }.getOrNull() } ?: AutoSend.ON_COPY,
+            keyboardSend = prefs.getString("keyboardSend", null)
+                ?.let { runCatching { KeyboardSend.valueOf(it) }.getOrNull() } ?: KeyboardSend.DEFAULT,
+            keyboardSendTimerSeconds = prefs.getInt("keyboardSendTimerSeconds", KeyboardSendTimer.DEFAULT)
+                .coerceIn(KeyboardSendTimer.RANGE),
             recentPrompts = prefs.getString("recentPrompts", null)?.let { json ->
                 runCatching {
                     val array = JSONArray(json)
@@ -353,6 +392,13 @@ class RecordingController(
     private var llm: LlmEngine? = null
     private var llmLoadJob: Job? = null
     private var typingJob: Job? = null
+    private var pendingSendJob: Job? = null
+    /** The model's rewrite for the pending keyboard send (null result = unavailable). */
+    private var pendingRewriteJob: Deferred<String?>? = null
+    /** A commit in progress (it may be waiting on [pendingRewriteJob]). */
+    private var commitSendJob: Job? = null
+    /** True once [commitSendJob] has picked its text and is copying/typing it. */
+    @Volatile private var commitSendTyping = false
     private val llmMutex = Mutex()
 
     /** One finished utterance (or chunk) of a live recording, with its translation. */
@@ -383,7 +429,12 @@ class RecordingController(
         val pending = mutableListOf<Span>()
         val languages = mutableListOf<String>()
         val engines = mutableListOf<String>()
-        val segments = mutableListOf<LiveSegment>()
+        /**
+         * Finished utterances. Copy-on-write: the audio thread appends here while the
+         * live rewrite loop reads them, and a plain list threw
+         * ConcurrentModificationException mid-rewrite.
+         */
+        val segments = java.util.concurrent.CopyOnWriteArrayList<LiveSegment>()
         var tail = LiveSegment("", null)
         /** Where this note's audio ends; null while it is still being recorded. */
         var end: Int? = null
@@ -432,8 +483,33 @@ class RecordingController(
             _state.update { it.copy(activeInputName = recorder.routedDeviceName) }
         }
 
+        // Only offer "type as keyboard" where the Bluetooth stack has the keyboard role.
+        _state.update { it.copy(keyboardSupport = quickKeyboardSupport(context)) }
+        scope.launch {
+            val support = probeKeyboardSupport(context)
+            if (support != _state.value.keyboardSupport) {
+                Log.i(TAG, "keyboard support: $support")
+                _state.update { it.copy(keyboardSupport = support) }
+            }
+        }
+
+        // The keyboard's one-off news: the computer dropped it, it's back, or it gave up.
+        scope.launch { keyboard.notices.collect { toast(it, long = true) } }
+
         // Reflect the Bluetooth keyboard sink's state into the UI.
-        scope.launch { keyboard.state.collect { s -> _state.update { it.copy(transmitStatus = s.status, transmitError = s.error, transmitHost = s.host) } } }
+        scope.launch {
+            keyboard.state.collect { s ->
+                _state.update { it.copy(transmitStatus = s.status, transmitError = s.error, transmitHost = s.host) }
+                // A failed registration is the stack saying it has no keyboard role:
+                // ask again, which now answers from what that attempt recorded.
+                if (s.status == SinkStatus.FAILED) {
+                    val support = probeKeyboardSupport(context)
+                    if (support != _state.value.keyboardSupport) {
+                        _state.update { it.copy(keyboardSupport = support) }
+                    }
+                }
+            }
+        }
 
         // Translate whenever a note gets new text (transcription, edit, restore).
         scope.launch { store.notes.collect { processTranslations() } }
@@ -517,6 +593,17 @@ class RecordingController(
 
     private fun refreshInstalled() =
         _state.update { s -> s.copy(installedEngines = EngineChoice.entries.filter(models::isInstalled).toSet()) }
+
+    /**
+     * Pins the spoken language (or returns to Auto). The models take the language
+     * when they load, so a change reloads the engine.
+     */
+    fun setSpokenLanguage(language: SpokenLanguage) {
+        if (_state.value.spokenLanguage == language) return
+        prefs.edit { putString("spokenLanguage", language.name) }
+        _state.update { it.copy(spokenLanguage = language) }
+        loadEngine()
+    }
 
     fun setStableLanguage(enabled: Boolean) {
         prefs.edit { putBoolean("stableLanguage", enabled) }
@@ -649,15 +736,26 @@ class RecordingController(
         }
     }
 
-    private fun createEngine(choice: EngineChoice): SpeechEngine =
-        if (choice.kind == EngineChoice.Kind.AUTO) {
+    private fun createEngine(choice: EngineChoice): SpeechEngine {
+        val spoken = _state.value.spokenLanguage
+        return if (choice.kind == EngineChoice.Kind.AUTO) {
             AutoEngine(
-                parakeet = SherpaEngine(EngineChoice.PARAKEET_V3, models.directory(EngineChoice.PARAKEET_V3)),
-                senseVoice = SherpaEngine(EngineChoice.SENSE_VOICE, models.directory(EngineChoice.SENSE_VOICE)),
+                parakeet = SherpaEngine(
+                    EngineChoice.PARAKEET_V3,
+                    models.directory(EngineChoice.PARAKEET_V3),
+                    spoken,
+                ),
+                senseVoice = SherpaEngine(
+                    EngineChoice.SENSE_VOICE,
+                    models.directory(EngineChoice.SENSE_VOICE),
+                    spoken,
+                ),
+                forced = spoken,
             )
         } else {
-            SherpaEngine(choice, models.directory(choice))
+            SherpaEngine(choice, models.directory(choice), spoken)
         }
+    }
 
     /** The bundled voice-activity detector, or null if it can't load (then whole stretches are used). */
     private fun newDetector(): SpeechDetector? =
@@ -709,6 +807,7 @@ class RecordingController(
         translationTried.clear()
         processTranslations()
         if (engine == null && loadJob?.isActive != true) loadEngine() else processQueue()
+        finalPass.prepare()
     }
 
     fun toggle() {
@@ -858,6 +957,8 @@ class RecordingController(
                     it.copy(status = TranscriptionStatus.FAILED, lastError = error, partialText = text.ifBlank { null })
                 }
             }
+            // The final pass's text, when it's better, replaces the live one before it's copied.
+            if (error == null && s.speakers == null) applyFinalPass(noteId, text, duration)
             // Every finished part is copied: after Stop, a manual split or an auto-split.
             if (error == null) copyWhenDone(noteId)
             // The words that just left the live view keep their rewrite on the note.
@@ -867,6 +968,39 @@ class RecordingController(
             s.detector?.release()
             unmarkFinishing(s)
             processQueue()
+        }
+    }
+
+    /**
+     * Re-transcribes a just-finished note with the final-pass model (Qwen3-ASR);
+     * its text, with the user's dictionary applied, becomes the current
+     * revision after the live one, which stays in the history. Keeps the live
+     * text when the final pass is off, paused, not ready, too slow, or its
+     * text looks wrong. Skipped with speaker labels, which it can't produce.
+     */
+    private suspend fun applyFinalPass(noteId: String, live: String, seconds: Double) {
+        if (!finalPass.isActive) return
+        val note = store.note(noteId) ?: return
+        val file = store.audioFile(note)?.takeIf { it.exists() && it.extension == "wav" } ?: return
+        val outcome = finalPass.polish(noteId, seconds, live, note.revisions.lastOrNull()?.engine) {
+            withContext(Dispatchers.IO) {
+                val samples = WavFile.read(file)
+                if (note.backgroundVoices) AudioLevel.normalize(samples) else samples
+            }
+        }
+        when (outcome) {
+            is FinalPass.Outcome.Polished -> {
+                val result = outcome.transcript
+                val text = vocabulary.correct(result.text)
+                store.update(noteId) {
+                    val language = result.language ?: it.revisions.lastOrNull()?.language
+                    it.withTranscription(text, RevisionSource.RETRANSCRIPTION, result.engine, language)
+                }
+                // The live translation belonged to the live text.
+                processTranslations()
+            }
+            FinalPass.Outcome.NotReady -> toast("Final pass still loading — used the live text")
+            is FinalPass.Outcome.Kept -> Unit
         }
     }
 
@@ -1046,11 +1180,32 @@ class RecordingController(
         _state.update { it.copy(autoSplit = mode) }
     }
 
+    /**
+     * Sets a custom silence length (in seconds) and switches to [AutoSplit.CUSTOM].
+     * The value is clamped to a sane 1..3600 range before it is saved.
+     */
+    fun setCustomSilence(seconds: Int) {
+        val clamped = seconds.coerceIn(1, 3600)
+        prefs.edit {
+            putInt("customSilenceSeconds", clamped)
+            putString("autoSplit", AutoSplit.CUSTOM.name)
+        }
+        _state.update { it.copy(customSilenceSeconds = clamped, autoSplit = AutoSplit.CUSTOM) }
+    }
+
     /** Splits the note being recorded when the auto-split rule says so. */
     private fun maybeAutoSplit(s: LiveSession) {
         if (s !== session || !_state.value.isRecording) return
         val speaking = s.detector?.inSpeech ?: true
-        if (_state.value.autoSplit.shouldSplit(s.origin, recorder.sampleCount, speaking, s.lastVoiceAt, AudioRecorder.SAMPLE_RATE)) {
+        if (_state.value.autoSplit.shouldSplit(
+                s.origin,
+                recorder.sampleCount,
+                speaking,
+                s.lastVoiceAt,
+                AudioRecorder.SAMPLE_RATE,
+                _state.value.customSilenceSeconds,
+            )
+        ) {
             split()
         }
     }
@@ -1268,7 +1423,10 @@ class RecordingController(
     /**
      * Works through notes that still need text, oldest first. Skips ones that
      * already failed [MAX_AUTO_ATTEMPTS] times; those wait for a manual retry.
-     * Runs only while not recording, so live text stays responsive.
+     * Runs while recording too: VoicePad records from the moment it opens, so
+     * waiting for the microphone to stop left recordings without text for as
+     * long as the app stayed open. Model calls take turns with the live text
+     * ([engineMutex]).
      */
     private fun processQueue() {
         if (queueJob?.isActive == true) return
@@ -1280,7 +1438,7 @@ class RecordingController(
             // Each note gets at most one attempt per pass; the next pass comes
             // with the next app launch, model load or finished recording.
             val tried = mutableSetOf<String>()
-            while (engineReady && !_state.value.isRecording && !conversationActive) {
+            while (engineReady && !conversationActive) {
                 val next = store.notes.value.firstOrNull {
                     it.needsTranscription && it.attempts < MAX_AUTO_ATTEMPTS &&
                         it.id != _state.value.recordingNoteId && it.id !in tried
@@ -1754,6 +1912,43 @@ class RecordingController(
         scope.launch { translateNote(noteId) }
     }
 
+    /**
+     * Translates the note into [target] (an ISO code) because the user asked, and
+     * keeps that translation even if it isn't English: automatic translation to
+     * English leaves notes that were translated by hand alone.
+     */
+    fun translateNoteTo(noteId: String, target: String) {
+        scope.launch {
+            val note = store.note(noteId) ?: return@launch
+            val revision = note.revisions.lastOrNull()?.takeIf { it.text.isNotBlank() } ?: return@launch
+            store.update(noteId) {
+                it.copy(translation = NoteTranslation(revision.id, TranslationStatus.PENDING, target = target))
+            }
+            val outcome = try {
+                val from = revision.language?.takeIf { it.isNotBlank() }
+                    ?: translator.languageCandidates(revision.text).firstOrNull()?.first
+                    ?: "en"
+                val text = translator.translate(revision.text, from, target)
+                NoteTranslation(
+                    revisionId = revision.id,
+                    status = TranslationStatus.DONE,
+                    language = from,
+                    english = text,
+                    target = target,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                NoteTranslation(
+                    revision.id, TranslationStatus.FAILED,
+                    target = target,
+                    error = e.message ?: "Translation failed.",
+                )
+            }
+            store.update(noteId) { if (it.revisions.lastOrNull()?.id == revision.id) it.copy(translation = outcome) else it }
+        }
+    }
+
     /** Works through notes whose current text has no translation yet, one at a time. */
     private fun processTranslations() {
         if (!_state.value.autoTranslate || translateJob?.isActive == true) return
@@ -1761,7 +1956,11 @@ class RecordingController(
             while (_state.value.autoTranslate) {
                 val next = store.notes.value.firstOrNull {
                     val key = it.id + ":" + it.revisions.lastOrNull()?.id
-                    key !in translationTried && it.status == TranscriptionStatus.DONE && it.needsTranslation(MAX_AUTO_ATTEMPTS)
+                    // A translation the user asked for, into some other language, stays.
+                    val byHand = it.translation?.revisionId == it.revisions.lastOrNull()?.id &&
+                        it.translation?.target != "en"
+                    key !in translationTried && !byHand && it.status == TranscriptionStatus.DONE &&
+                        it.needsTranslation(MAX_AUTO_ATTEMPTS)
                 } ?: break
                 translationTried += next.id + ":" + next.revisions.lastOrNull()?.id
                 translateNote(next.id)
@@ -1844,8 +2043,12 @@ class RecordingController(
      * [stopTyping] to abandon that one.
      */
     fun typeText(text: String) {
-        val prompt = if (_state.value.autoSend == AutoSend.AFTER_LLM) _state.value.typePrompt else null
-        send(text, prompt, copyIfDisconnected = false)
+        if (_state.value.transmitStatus != SinkStatus.CONNECTED) return
+        beginKeyboardSend(
+            text,
+            noteId = null,
+            prompt = if (_state.value.keyboardSend == KeyboardSend.TRANSFORMED) _state.value.typePrompt else null,
+        )
     }
 
     /**
@@ -1893,7 +2096,6 @@ class RecordingController(
         Quiet.toast(context, message, long)
     }
 
-    /** Types a note's current text, saving the LLM rewrite so it can be shown with the note. */
     /**
      * Keyboard mode's note actions: types the note again on the computer, as dictated
      * ([prompt] null) or rewritten with [prompt]. Says so when no computer is connected yet.
@@ -1904,17 +2106,23 @@ class RecordingController(
             return false
         }
         val note = store.note(noteId) ?: return false
-        return send(note.currentText, prompt, copyIfDisconnected = false, noteId = noteId)
+        beginKeyboardSend(note.currentText, noteId, prompt)
+        return true
     }
 
-    /** Keyboard mode's tap on a note: types it the way auto-send would (prompt 1 with "after LLM"). */
+    /** Keyboard mode's tap on a note: types it the way the toggle prefers (prompt 1 with "Transformed"). */
     fun retypeNote(noteId: String): Boolean =
-        typeNoteWith(noteId, if (_state.value.autoSend == AutoSend.AFTER_LLM) _state.value.typePrompt else null)
+        typeNoteWith(noteId, if (_state.value.keyboardSend == KeyboardSend.TRANSFORMED) _state.value.typePrompt else null)
 
     fun typeNote(noteId: String): Boolean {
         val note = store.note(noteId) ?: return false
-        val prompt = if (_state.value.autoSend == AutoSend.AFTER_LLM) _state.value.typePrompt else null
-        return send(note.currentText, prompt, copyIfDisconnected = false, noteId = noteId)
+        if (_state.value.transmitStatus != SinkStatus.CONNECTED) return false
+        beginKeyboardSend(
+            note.currentText,
+            noteId,
+            if (_state.value.keyboardSend == KeyboardSend.TRANSFORMED) _state.value.typePrompt else null,
+        )
+        return true
     }
 
     private fun saveRewrite(noteId: String, text: String, instruction: String) {
@@ -1943,6 +2151,128 @@ class RecordingController(
     fun setAutoSend(mode: AutoSend) {
         prefs.edit { putString("autoSend", mode.name) }
         _state.update { it.copy(autoSend = mode) }
+    }
+
+    /**
+     * Starts the keyboard-send interstitial: shows the raw transcription and the
+     * model's rewrite side by side, then sends the toggle's default when the
+     * timer runs out (or immediately when the user taps a button). No-op unless a
+     * computer is connected and [text] is not blank.
+     */
+    private fun beginKeyboardSend(text: String, noteId: String?, prompt: String?) {
+        if (text.isBlank() || _state.value.transmitStatus != SinkStatus.CONNECTED) return
+        clearPendingSendJobs()
+        _state.update {
+            it.copy(
+                pendingSend = PendingKeyboardSend(text, noteId, prompt),
+                pendingRewrite = null,
+                pendingRewriteFailed = false,
+            )
+        }
+        // Compute the rewrite eagerly (in parallel with the countdown) so it is ready
+        // to show. It is its own job, not a child of the countdown: choosing a version
+        // cancels the countdown, and a "Transformed" choice must still get the rewrite.
+        if (prompt != null) {
+            pendingRewriteJob = scope.async {
+                val rewrite = interpretationCache[prompt to text] ?: run {
+                    // Load the model if it isn't loaded yet rather than giving up at once.
+                    if (awaitLlm() == null) null else interpret(text, prompt)
+                }
+                _state.update {
+                    if (it.pendingSend?.original != text) it
+                    else if (rewrite == null) it.copy(pendingRewriteFailed = true)
+                    else it.copy(pendingRewrite = rewrite)
+                }
+                rewrite
+            }
+        }
+        val seconds = _state.value.keyboardSendTimerSeconds
+        pendingSendJob = scope.launch {
+            delay(seconds * 1000L)
+            if (_state.value.pendingSend != null) startCommit(_state.value.keyboardSend)
+        }
+    }
+
+    /** The buttons: send [choice] now, cancelling the countdown. */
+    fun chooseKeyboardSend(choice: KeyboardSend) {
+        pendingSendJob?.cancel()
+        pendingSendJob = null
+        startCommit(choice)
+    }
+
+    /** The sheet's dismiss: stop waiting and clear the interstitial. */
+    fun cancelKeyboardSend() {
+        clearPendingSendJobs()
+        _state.update { it.copy(pendingSend = null, pendingRewrite = null, pendingRewriteFailed = false) }
+    }
+
+    private fun clearPendingSendJobs() {
+        pendingSendJob?.cancel()
+        pendingSendJob = null
+        pendingRewriteJob?.cancel()
+        pendingRewriteJob = null
+    }
+
+    /**
+     * Commits [choice], replacing a commit that is still waiting for the rewrite
+     * (so tapping "Transcription" while "Transformed" is preparing sends the
+     * transcription instead).
+     */
+    private fun startCommit(choice: KeyboardSend) {
+        if (commitSendJob?.isActive == true) {
+            if (commitSendTyping) return
+            commitSendJob?.cancel()
+        }
+        commitSendTyping = false
+        commitSendJob = scope.launch { commitKeyboardSend(choice) }
+    }
+
+    /**
+     * Copies and types [choice]'s version, then clears the interstitial. For
+     * "Transformed" it waits for the rewrite to finish (the sheet keeps showing
+     * "Preparing…") instead of sending the transcription in its place; it falls
+     * back to the transcription only when the rewrite is unavailable, and says so.
+     */
+    private suspend fun commitKeyboardSend(choice: KeyboardSend) {
+        val pending = _state.value.pendingSend ?: return
+        val rewrite = if (choice == KeyboardSend.TRANSFORMED && pending.prompt != null) {
+            _state.value.pendingRewrite ?: pendingRewriteJob?.await()
+        } else {
+            null
+        }
+        // The interstitial may have been dismissed or replaced while we waited.
+        if (_state.value.pendingSend !== pending) return
+        val text = KeyboardSend.textToSend(choice, pending.original, rewrite)
+        commitSendTyping = true
+        context.getSystemService(ClipboardManager::class.java)
+            .setPrimaryClip(ClipData.newPlainText("VoicePad", text))
+        if (_state.value.transmitStatus == SinkStatus.CONNECTED) keyboard.type(text)
+        if (choice == KeyboardSend.TRANSFORMED && rewrite != null && rewrite != pending.original && pending.noteId != null) {
+            pending.prompt?.let { saveRewrite(pending.noteId, rewrite, it) }
+        }
+        toast(
+            when {
+                choice == KeyboardSend.TRANSCRIBED -> "Sent the transcription"
+                rewrite != null -> "Sent the transformed version"
+                else -> "Transform unavailable \u2014 sent the transcription"
+            },
+        )
+        pendingRewriteJob = null
+        commitSendTyping = false
+        _state.update { it.copy(pendingSend = null, pendingRewrite = null, pendingRewriteFailed = false) }
+    }
+
+    /** Which version a keyboard send types by default (the interstitial's countdown default). */
+    fun setKeyboardSend(mode: KeyboardSend) {
+        prefs.edit { putString("keyboardSend", mode.name) }
+        _state.update { it.copy(keyboardSend = mode) }
+    }
+
+    /** How long the keyboard-send interstitial waits before sending, clamped to the valid range. */
+    fun setKeyboardSendTimerSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(KeyboardSendTimer.RANGE)
+        prefs.edit { putInt("keyboardSendTimerSeconds", clamped) }
+        _state.update { it.copy(keyboardSendTimerSeconds = clamped) }
     }
 
     fun stopTyping() {
@@ -2072,7 +2402,15 @@ class RecordingController(
             try {
                 // The user's dictionary words, so the rewrite spells them their way.
                 val instruction = LlmPrompt.withVocabulary(prompt, dictionaries.activeWords())
-                withContext(Dispatchers.Default) { engine.transform(text, instruction) }.takeIf { it.isNotBlank() }
+                withContext(Dispatchers.Default) {
+                    val first = engine.transform(text, instruction)
+                    // The worked example came back instead of an edit: ask once more without it.
+                    if (LlmPrompt.isExampleEcho(first)) {
+                        engine.transformStream(text, instruction, withExample = false) { }
+                    } else {
+                        first
+                    }
+                }.takeIf { it.isNotBlank() }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
