@@ -89,6 +89,35 @@ object LlmPrompt {
         return isSubsequence(got, fold(EXAMPLE_OUT)) || isSubsequence(got, fold(EXAMPLE_IN))
     }
 
+    /**
+     * The example's sentence (or its input) as it turns up inside a real edit:
+     * small models such as Gemma often put it in front of the answer, as in
+     * "So I think we should go now. This is a test." Spacing, case, commas and
+     * the end mark vary; the words don't.
+     */
+    private val EXAMPLE_LEAK = Regex(
+        "(?i)(?:\\bum,?\\s+)?\\bso,?\\s+i(?:\\s+i)?\\s+think\\s+we\\s+should(?:\\s+uh,?)?\\s+go\\s+now" +
+            "(?:,?\\s+you\\s+know)?\\s*[.!?,;:\u2026]*\\s*",
+    )
+
+    /** What [EXAMPLE_LEAK] is about, folded: if the speaker said this, it stays. */
+    private val EXAMPLE_CORE = fold("think we should go now")
+
+    /**
+     * [reply] without the worked example's sentence wherever the model slipped it in,
+     * unless the speaker actually said it ([transcript] has the words). A reply that
+     * is nothing but the example is left alone: [isExampleEcho] catches that one, and
+     * the caller asks again without the example.
+     */
+    fun stripExampleLeak(reply: String, transcript: String): String {
+        if (fold(transcript).contains(EXAMPLE_CORE)) return reply
+        if (!EXAMPLE_LEAK.containsMatchIn(reply)) return reply
+        val stripped = EXAMPLE_LEAK.replace(reply, "").replace(Regex("[ \\t]{2,}"), " ").trim()
+        if (stripped.isEmpty() || !stripped.any { it.isLetterOrDigit() }) return reply
+        // The sentence after it now starts the reply: give it its capital back.
+        return stripped.replaceFirstChar { if (it.isLowerCase()) it.titlecaseChar() else it }
+    }
+
     /** Fewer characters than this and a reply is too short to be the example. */
     private const val MIN_ECHO_CHARS = 12
 

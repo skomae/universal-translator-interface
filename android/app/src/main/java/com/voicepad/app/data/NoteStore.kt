@@ -38,12 +38,24 @@ class NoteStore(baseDir: File) {
      * restored is final: the note is marked done, so no pending or retried
      * transcription comes along later and replaces it.
      */
-    fun addRevision(id: String, text: String, source: RevisionSource, engine: String? = null) =
+    fun addRevision(id: String, text: String, source: RevisionSource, engine: String? = null) {
         update(id) { note -> note.withRevision(text, source, engine).settledIfByUser(source) }
+        if (source == RevisionSource.EDIT || source == RevisionSource.RESTORE) userRevised(id)
+    }
 
-    fun restore(id: String, revision: Revision) = update(id) {
-        it.withRevision(revision.text, RevisionSource.RESTORE, revision.engine, revision.language)
-            .settledIfByUser(RevisionSource.RESTORE)
+    fun restore(id: String, revision: Revision) {
+        update(id) {
+            it.withRevision(revision.text, RevisionSource.RESTORE, revision.engine, revision.language)
+                .settledIfByUser(RevisionSource.RESTORE)
+        }
+        userRevised(id)
+    }
+
+    /** Told about every edit or restore the user makes (the final-pass log learns from them). */
+    var onUserRevision: ((Note) -> Unit)? = null
+
+    private fun userRevised(id: String) {
+        note(id)?.let { onUserRevision?.invoke(it) }
     }
 
     private fun Note.settledIfByUser(source: RevisionSource): Note =

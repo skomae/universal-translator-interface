@@ -34,4 +34,19 @@ class KeyboardSendTest {
         assertEquals(1, KeyboardSendTimer.RANGE.first)
         assertEquals(30, KeyboardSendTimer.RANGE.last)
     }
+
+    @Test
+    fun transformedSendsTheRewrite() {
+        assertEquals("Rewritten.", KeyboardSend.textToSend(KeyboardSend.TRANSFORMED, "um rewritten", "Rewritten."))
+    }
+
+    @Test
+    fun transcribedAlwaysSendsTheOriginal() {
+        assertEquals("um rewritten", KeyboardSend.textToSend(KeyboardSend.TRANSCRIBED, "um rewritten", "Rewritten."))
+    }
+
+    @Test
+    fun transformedFallsBackOnlyWithoutARewrite() {
+        assertEquals("um rewritten", KeyboardSend.textToSend(KeyboardSend.TRANSFORMED, "um rewritten", null))
+    }
 }

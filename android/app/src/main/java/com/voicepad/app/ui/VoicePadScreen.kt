@@ -115,6 +115,7 @@ fun VoicePadScreen(controller: RecordingController, conversation: ConversationCo
     val state by controller.state.collectAsStateWithLifecycle()
     val conversationState by conversation.state.collectAsStateWithLifecycle()
     val notes by controller.store.notes.collectAsStateWithLifecycle()
+    val finalPassState by controller.finalPass.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     var editingId by remember { mutableStateOf<String?>(null) }
@@ -190,6 +191,7 @@ fun VoicePadScreen(controller: RecordingController, conversation: ConversationCo
             tapAction = state.noteTapAction,
             note = note,
             engineStatus = state.engineStatus,
+            polishing = note.id in finalPassState.polishing,
             isPlaying = player.playingId == note.id,
             highlightTerms = highlight,
             matchedInEarlierRevision = matchedEarlier,

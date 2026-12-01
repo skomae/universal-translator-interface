@@ -1,9 +1,10 @@
 /**
  * Copies the browser assets the demo serves itself (so it works offline and
- * needs no CDN): the Silero VAD model from the Android app and onnxruntime's
- * WASM runtime files. Run automatically by `pnpm install`/`pnpm build`.
+ * needs no CDN): the Silero VAD model from the Android app, onnxruntime's WASM
+ * runtime files, and the kuromoji dictionary used for Japanese romaji. Run
+ * automatically by `pnpm install`/`pnpm build`.
  */
-import { copyFileSync, mkdirSync, readdirSync, existsSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -44,4 +45,42 @@ if (existsSync(ortDist)) {
   console.log(`copied ${n} onnxruntime-web files to ort/`);
 } else {
   console.warn('onnxruntime-web not installed yet');
+}
+
+// 4. kuromoji's dictionary and the two UMD libraries that read it, for
+// Japanese romaji. 17 MB of dictionary is fetched only when the user picks
+// 日本語, and the UMD builds are used instead of the npm entry points because
+// kuromoji's bundled zlib.js assumes a classic script (top-level `this`), which
+// an ES-module import breaks with "Cannot use 'in' operator ... in undefined".
+const vendor = join(pub, 'vendor');
+mkdirSync(vendor, { recursive: true });
+const umd = [
+  ['kuroshiro', 'dist/kuroshiro.min.js', 'kuroshiro.min.js'],
+  ['kuroshiro-analyzer-kuromoji', 'dist/kuroshiro-analyzer-kuromoji.min.js', 'kuroshiro-analyzer-kuromoji.min.js'],
+];
+for (const [pkg, from, to] of umd) {
+  const src = join(root, 'node_modules', pkg, from);
+  if (existsSync(src)) {
+    copyFileSync(src, join(vendor, to));
+    console.log(`copied ${to} to vendor/`);
+  } else {
+    console.warn(`${pkg} not installed yet — Japanese romaji will be unavailable`);
+  }
+}
+
+const kuromojiDict = join(root, 'node_modules/kuromoji/dict');
+if (existsSync(kuromojiDict)) {
+  const dst = join(pub, 'kuromoji-dict');
+  mkdirSync(dst, { recursive: true });
+  let n = 0;
+  for (const f of readdirSync(kuromojiDict)) {
+    const src = join(kuromojiDict, f);
+    const out = join(dst, f);
+    if (existsSync(out) && statSync(out).size === statSync(src).size) continue;
+    copyFileSync(src, out);
+    n++;
+  }
+  console.log(n > 0 ? `copied ${n} kuromoji dictionary files` : 'kuromoji dictionary already in place');
+} else {
+  console.warn('kuromoji not installed yet — Japanese romaji will be unavailable');
 }
