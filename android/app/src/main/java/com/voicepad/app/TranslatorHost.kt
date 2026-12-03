@@ -257,7 +257,8 @@ class TranslatorHost(
 
     // region Conversation
 
-    suspend fun transcribeForConversation(samples: FloatArray): Transcript = transcribe(samples)
+    suspend fun transcribeForConversation(samples: FloatArray, languageHint: String? = null): Transcript =
+        transcribe(samples, languageHint)
 
     /** The chosen microphone for conversation mode (null = the phone's default), Bluetooth switched on. */
     fun beginConversationInput(): android.media.AudioDeviceInfo? = inputs.beginRecording(_state.value.selectedInputKey)

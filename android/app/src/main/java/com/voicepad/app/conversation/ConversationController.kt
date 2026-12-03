@@ -881,6 +881,43 @@ class ConversationController(
         }
         val speaker = channelSpeaker ?: voiceSpeaker(audio, language, pair)
 
+        // A different writing system is certain, and it says the clip before this one may
+        // have been cut on the wrong side of the switch: those first words were heard as
+        // the old language. Re-cut the two together and listen again, now that the
+        // language of the second half is known.
+        if (mode == ConversationMode.UNIVERSAL && previous != null && previous.session == s.number &&
+            previous.language != language && previous.id !in spokenTurns && !previous.held &&
+            ConversationDetect.byScript(text) == language &&
+            span.start - previous.end in 0..(SR * 5 / 2) &&
+            previous.text.length <= 24
+        ) {
+            val unionAudio = recorder.channelSamples(channel, maxOf(0, previous.start - PAD), span.end + PAD)
+            val union = runCatching { host.transcribeForConversation(unionAudio, language) }.getOrNull()
+            val unionText = union?.text?.trim().orEmpty()
+            if (unionText.isNotEmpty() && ConversationDetect.byScript(unionText) == language) {
+                // One phrase spoken across the switch: the old turn becomes it, whole.
+                val merged = previous.copy(
+                    language = language,
+                    text = unionText,
+                    target = UniversalPipeline.TARGET,
+                    translation = null,
+                    translationFailed = false,
+                    untranslatable = false,
+                    romanization = translator.romanize(language, unionText),
+                    pending = true,
+                    held = false,
+                    end = span.end,
+                )
+                if (heldTurnId == merged.id) heldTurnId = null
+                _state.update { st ->
+                    st.copy(turns = st.turns.map { if (it.id == merged.id) merged else it }, live = null, hold = null)
+                }
+                translate(merged.id)
+                store.update(s.noteId) { it.copy(partialText = transcriptOf(s.number)) }
+                return
+            }
+        }
+
         val window = settings.thinkingPause
         // A turn held open for a thinking pause can be picked up again for as long as it's held.
         val maxGap = if (previous?.held == true) maxOf(window.toDouble(), Turns.MAX_GAP_SECONDS) else Turns.MAX_GAP_SECONDS
