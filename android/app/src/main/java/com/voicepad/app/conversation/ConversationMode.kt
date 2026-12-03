@@ -9,6 +9,6 @@ package com.voicepad.app.conversation
  *   person's language, each direction — tuned for Chinese.
  */
 enum class ConversationMode(val label: String, val description: String) {
-    UNIVERSAL("Universal", "Any language into English"),
-    PAIRED("Paired", "English ⇄ 中文, fastest and best for Chinese"),
+    UNIVERSAL("Any → English", "Western languages and Chinese, all into English."),
+    PAIRED("中文 ⇄ English", "Two-way. Each of you reads the other's language."),
 }

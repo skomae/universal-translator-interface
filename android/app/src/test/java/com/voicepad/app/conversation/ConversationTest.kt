@@ -267,8 +267,8 @@ class UniversalPipelineTest {
 
     @Test fun universalIsTheDefaultMode() {
         assertEquals(ConversationMode.UNIVERSAL, ConversationController.Settings().mode)
-        assertEquals("Universal", ConversationMode.UNIVERSAL.label)
-        assertEquals("Paired", ConversationMode.PAIRED.label)
+        assertEquals("Any → English", ConversationMode.UNIVERSAL.label)
+        assertEquals("中文 ⇄ English", ConversationMode.PAIRED.label)
     }
 }
 
