@@ -273,6 +273,10 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
                 settings.myLanguage == "en" && settings.theirLanguage == "zh",
             onPickPair = {
                 conversation.chooseChinesePair()
+                // The pair is tuned for SenseVoice + Parakeet; switch only when that model is already here.
+                if (EngineChoice.AUTO_ASIAN in hostState.installedEngines && hostState.activeEngine != EngineChoice.AUTO_ASIAN) {
+                    host.setEngineChoice(EngineChoice.AUTO_ASIAN)
+                }
                 picking = null
             },
             onPickUniversal = {
@@ -1076,7 +1080,7 @@ internal fun LanguagePickerDialog(
                             PickerSpecial(
                                 icon = Icons.Default.SwapHoriz,
                                 title = "中文 ⇄ English",
-                                subtitle = "Two-way. Each of you reads the other's language.",
+                                subtitle = "Two-way. Pinyin, tuned Chinese speech, both directions.",
                                 selected = pairSelected,
                                 onClick = pick,
                             )
@@ -1227,6 +1231,21 @@ private fun ConversationSettingsSheet(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("They speak", Modifier.weight(1f))
                     OutlinedButton(onClick = { onPick(Side.THEIRS) }) { Text(LanguageNames.english(settings.theirLanguage)) }
+                }
+                if (settings.myLanguage == "en" && settings.theirLanguage == "zh" &&
+                    hostState.activeEngine != EngineChoice.AUTO_ASIAN
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Chinese is tuned for ${EngineChoice.AUTO_ASIAN.shortName}: it hears Mandarin and English, picked per sentence.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = muted,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
+                        TextButton(onClick = { onUseEngine(EngineChoice.AUTO_ASIAN) }) {
+                            Text(if (EngineChoice.AUTO_ASIAN in hostState.installedEngines) "Use" else "${EngineChoice.AUTO_ASIAN.sizeMb} MB")
+                        }
+                    }
                 }
             }
             val engine = hostState.activeEngine
