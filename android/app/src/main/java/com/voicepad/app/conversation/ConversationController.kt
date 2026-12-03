@@ -323,6 +323,44 @@ class ConversationController(
     }
 
     /**
+     * The reader says a message was in another language, not the one the speech
+     * model heard: that message is re-read as the language they pick and
+     * translated again, without touching the rest of the feed.
+     */
+    fun retranslateAs(id: Long, language: String) {
+        val turn = _state.value.turns.firstOrNull { it.id == id } ?: return
+        if (turn.language == language) return
+        _state.update { st ->
+            st.copy(turns = st.turns.map { t ->
+                if (t.id != id) t else t.copy(
+                    language = language,
+                    target = UniversalPipeline.TARGET,
+                    translation = null,
+                    translationRomanization = null,
+                    translationFailed = false,
+                    untranslatable = false,
+                    pending = true,
+                    held = false,
+                    romanization = translator.romanize(language, t.text),
+                )
+            })
+        }
+        translate(id, asLanguage = language)
+    }
+
+    /**
+     * Pins the conversation: English and [language], each direction, from here on.
+     * What is already on screen is left alone — it was translated into English
+     * under the universal rule, which is exactly what the reader has been reading.
+     */
+    fun pinLanguage(language: String) {
+        if (language == settings.myLanguage) return
+        if (settings.mode == ConversationMode.PAIRED && settings.theirLanguage == language) return
+        changeSettings { it.copy(myLanguage = "en", theirLanguage = language, mode = ConversationMode.PAIRED) }
+        if (_state.value.visible) prepareTranslation()
+    }
+
+    /**
      * Universal hears the world; the paired engines (SenseVoice, Parakeet) only hear
      * their own corner of it. If a world model is already on the phone, use it rather
      * than silently transcribing Bulgarian as Russian.
@@ -465,7 +503,12 @@ class ConversationController(
         _state.update {
             it.copy(
                 visible = true, listening = false, turns = demo, live = null, hold = null,
-                settings = it.settings.copy(layout = ConversationLayout.TRANSCRIPT, textSize = 20),
+                settings = it.settings.copy(
+                    layout = ConversationLayout.TRANSCRIPT,
+                    textSize = 20,
+                    // The demo shows what the product is for: anything in, English out.
+                    mode = ConversationMode.UNIVERSAL,
+                ),
             )
         }
     }
@@ -1268,14 +1311,15 @@ class ConversationController(
     }
 
     /** Translates turn [id] (again, if its text grew): into English in Universal, else the other language. */
-    private fun translate(id: Long) {
+    private fun translate(id: Long, asLanguage: String? = null) {
         translationJobs.remove(id)?.cancel()
         val turn = _state.value.turns.firstOrNull { it.id == id } ?: return
         val source = turn.text
         val universal = settings.mode == ConversationMode.UNIVERSAL
         // Universal never translates English, and has nothing for languages with no pack:
-        // those keep their transcript and romanisation, without a failure.
-        if (universal) {
+        // those keep their transcript and romanisation, without a failure. A language the
+        // reader chose by hand skips that check: they told us what it is.
+        if (universal && asLanguage == null) {
             val english = UniversalPipeline.needsTranslation(turn.language)
             val available = translator.canTranslate(turn.language)
             if (!english || !available) {
@@ -1298,7 +1342,8 @@ class ConversationController(
         val job = scope.launch {
             val outcome: Result<TurnTranslation> = try {
                 if (universal) {
-                    val r = translator.translate(source, turn.language)
+                    val r = if (asLanguage != null) translator.translateAs(source, asLanguage)
+                            else translator.translate(source, turn.language)
                     Result.success(TurnTranslation(r.english, r.language, r.romanization))
                 } else {
                     Result.success(TurnTranslation(translator.translate(source, turn.language, turn.target), turn.target, null))

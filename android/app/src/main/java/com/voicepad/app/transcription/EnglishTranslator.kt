@@ -69,6 +69,22 @@ class EnglishTranslator(private val context: Context) {
         return Result(language, english, romanization)
     }
 
+    /**
+     * Translates [text] as [language] into English without identifying it again:
+     * the reader said what they heard, and that outranks any guess. Null English
+     * with a romanisation means no pack exists for it on this phone.
+     */
+    suspend fun translateAs(text: String, language: String): Result {
+        restorePacks()
+        if (LanguageTags.isEnglish(language)) return Result(language, null, null)
+        val romanization = romanizer.romanize(language, text)
+        if (!canTranslate(language)) return Result(language, null, romanization)
+        val translator = englishClient(language)
+        translator.downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
+        savePacks()
+        return Result(language, translator.translate(text).await(), romanization)
+    }
+
     /** The client that translates [from] into English (ML Kit has no English→English pack). */
     private fun englishClient(from: String): Translator {
         // ML Kit translates written Chinese; Cantonese text is written the same way.

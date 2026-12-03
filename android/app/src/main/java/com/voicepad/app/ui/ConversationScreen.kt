@@ -9,9 +9,12 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import android.os.SystemClock
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -148,6 +151,9 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
     var showHistory by remember { mutableStateOf(false) }
     var showModels by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<Side?>(null) }
+    // Universal only: a long press on a message asks what it really was, or pins the pair.
+    var hearing by remember { mutableStateOf<Turn?>(null) }
+    var relabeling by remember { mutableStateOf<Turn?>(null) }
     val context = LocalContext.current
 
     // Turning the glasses on asks for Bluetooth first (Android 12 and later).
@@ -224,6 +230,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
                         Modifier.weight(1f).fillMaxWidth().graphicsLayer { rotationZ = 180f },
                     )
                     controls()
+                    HoldBar(state.hold, Modifier.fillMaxWidth())
                     StagePane(settings.myLanguage, state, settings.textSize, level, Modifier.weight(1f).fillMaxWidth())
                 }
                 ConversationLayout.FACE_TO_FACE_SIDEWAYS -> {
@@ -235,6 +242,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
                             Modifier.weight(1f).fillMaxHeight().graphicsLayer { rotationZ = 180f },
                         )
                     }
+                    HoldBar(state.hold, Modifier.fillMaxWidth())
                     controls()
                 }
                 ConversationLayout.SIDE_BY_SIDE -> {
@@ -243,14 +251,26 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
                         VerticalDivider()
                         StagePane(settings.theirLanguage, state, settings.textSize, level, Modifier.weight(1f).fillMaxHeight())
                     }
+                    HoldBar(state.hold, Modifier.fillMaxWidth())
                     controls()
                 }
                 ConversationLayout.SUBTITLE -> {
-                    SubtitlePane(state, Modifier.weight(1f).fillMaxWidth())
+                    SubtitlePane(
+                        state,
+                        Modifier.weight(1f).fillMaxWidth(),
+                        onLongPress = { if (settings.mode == ConversationMode.UNIVERSAL) hearing = it },
+                    )
+                    HoldBar(state.hold, Modifier.fillMaxWidth())
                     controls()
                 }
                 ConversationLayout.TRANSCRIPT -> {
-                    TranscriptPane(state, settings.textSize, Modifier.weight(1f).fillMaxWidth())
+                    TranscriptPane(
+                        state,
+                        settings.textSize,
+                        Modifier.weight(1f).fillMaxWidth(),
+                        onLongPress = { if (settings.mode == ConversationMode.UNIVERSAL) hearing = it },
+                    )
+                    HoldBar(state.hold, Modifier.fillMaxWidth())
                     controls()
                 }
             }
@@ -286,6 +306,22 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
                 picking = null
             },
             onDismiss = { picking = null },
+        )
+    }
+    hearing?.let { turn ->
+        HearingSheet(
+            turn = turn,
+            onPickLanguage = { relabeling = turn; hearing = null },
+            onPin = { conversation.pinLanguage(turn.language); hearing = null },
+            onDismiss = { hearing = null },
+        )
+    }
+    relabeling?.let { turn ->
+        LanguagePickerDialog(
+            title = "What was it?",
+            selected = turn.language,
+            onPick = { code -> conversation.retranslateAs(turn.id, code); relabeling = null },
+            onDismiss = { relabeling = null },
         )
     }
     if (showSettings) {
@@ -452,7 +488,7 @@ fun CoverStage(conversation: ConversationController) {
  * as one continuous subtitle.
  */
 @Composable
-internal fun SubtitlePane(state: ConversationController.UiState, modifier: Modifier) {
+internal fun SubtitlePane(state: ConversationController.UiState, modifier: Modifier, onLongPress: (Turn) -> Unit = {}) {
     val settings = state.settings
     val all = state.turns + listOfNotNull(state.live)
     if (all.isEmpty()) {
@@ -481,6 +517,7 @@ internal fun SubtitlePane(state: ConversationController.UiState, modifier: Modif
                 turn = turn,
                 textSize = settings.textSize,
                 label = who.takeIf { below == null || subtitleWho(below, settings) != who },
+                onLongPress = { onLongPress(turn) },
             )
         }
     }
@@ -496,6 +533,37 @@ private fun subtitleWho(turn: Turn, settings: ConversationController.Settings): 
     else -> LanguageNames.native(turn.language)
 }
 
+/**
+ * The turn being held open for a thinking pause: a bar across the bottom that
+ * drains left to right, so the wait reads as a countdown rather than as nothing
+ * happening.
+ */
+@Composable
+private fun HoldBar(hold: ConversationController.Hold?, modifier: Modifier = Modifier) {
+    if (hold == null) return
+    var fraction by remember(hold.turnId, hold.endsAtMs) { mutableStateOf(1f) }
+    LaunchedEffect(hold.turnId, hold.endsAtMs) {
+        while (true) {
+            val left = (hold.endsAtMs - SystemClock.uptimeMillis()).coerceAtLeast(0L)
+            fraction = if (hold.totalMs <= 0L) 0f else (left.toFloat() / hold.totalMs).coerceIn(0f, 1f)
+            if (left == 0L) break
+            delay(40)
+        }
+    }
+    val accent = MaterialTheme.colorScheme.primary
+    Box(
+        modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp).height(3.dp),
+    ) {
+        Box(Modifier.fillMaxSize().background(accent.copy(alpha = 0.12f), RoundedCornerShape(2.dp)))
+        Box(
+            Modifier
+                .fillMaxWidth(fraction)
+                .fillMaxHeight()
+                .background(accent.copy(alpha = 0.65f), RoundedCornerShape(2.dp)),
+        )
+    }
+}
+
 /** Text scale for a subtitle [chars] long: long lines shrink so they still fit the screen. */
 internal fun subtitleTextScale(chars: Int): Float = when {
     chars > 220 -> 0.72f
@@ -505,7 +573,7 @@ internal fun subtitleTextScale(chars: Int): Float = when {
 
 /** One subtitle: an accent bar in the speaker's colour, English large, the original small. */
 @Composable
-private fun SubtitleTurn(turn: Turn, textSize: Int, label: String?) {
+private fun SubtitleTurn(turn: Turn, textSize: Int, label: String?, onLongPress: () -> Unit = {}) {
     val accent = if (turn.speaker != null) speakerColor(turn.speaker) else MaterialTheme.colorScheme.primary
     val english = turn.textIn("en")
     val untranslatable = turn.untranslatable && english == null
@@ -513,7 +581,12 @@ private fun SubtitleTurn(turn: Turn, textSize: Int, label: String?) {
     // No English yet (still being translated, or still being spoken): the original stands in.
     val awaiting = english == null && !untranslatable
     val size = textSize * subtitleTextScale(big.length)
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .pointerInput(turn.id) { detectTapGestures(onLongPress = { onLongPress() }) },
+    ) {
         Box(Modifier.width(3.dp).fillMaxHeight().background(accent, RoundedCornerShape(1.5.dp)))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
@@ -680,7 +753,12 @@ private fun SubtitleEmptyState(listening: Boolean, modifier: Modifier) {
 
 /** One list with each turn's original, its romanisation and its translation. */
 @Composable
-internal fun TranscriptPane(state: ConversationController.UiState, textSize: Int, modifier: Modifier) {
+internal fun TranscriptPane(
+    state: ConversationController.UiState,
+    textSize: Int,
+    modifier: Modifier,
+    onLongPress: (Turn) -> Unit = {},
+) {
     val listState = rememberLazyListState()
     val all = state.turns + listOfNotNull(state.live)
     LaunchedEffect(all.size, all.lastOrNull()?.text, all.lastOrNull()?.translation) {
@@ -699,7 +777,14 @@ internal fun TranscriptPane(state: ConversationController.UiState, textSize: Int
             val newest = turn === newestFirst.first()
             val size = if (newest) textSize else (textSize * 0.7f).toInt()
             val color = speakerColor(turn.speaker)
-            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .pointerInput(turn.id) {
+                        detectTapGestures(onLongPress = { if (!isLive) onLongPress(turn) })
+                    },
+            ) {
                 Box(Modifier.width(5.dp).fillMaxHeight().background(color, RoundedCornerShape(3.dp)))
                 Spacer(Modifier.width(10.dp))
                 Column {
@@ -1161,6 +1246,73 @@ private fun StatusText(text: String, error: Boolean = false, action: String? = n
             modifier = Modifier.weight(1f).padding(vertical = 2.dp),
         )
         if (action != null) TextButton(onClick = onAction) { Text(action) }
+    }
+}
+
+/**
+ * Long press on a message in Universal: what was it really, or keep the pair.
+ * Both answers are about the same message, so they share one sheet.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HearingSheet(
+    turn: Turn,
+    onPickLanguage: () -> Unit,
+    onPin: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 28.dp)) {
+            Text(
+                "Heard as ${LanguageNames.label(turn.language)}",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            if (turn.text.isNotBlank()) {
+                Text(
+                    turn.text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+            Spacer(Modifier.height(18.dp))
+            HearingAction(
+                title = "It was another language",
+                detail = "Read this message again as the language you choose, and translate it again.",
+                onClick = onPickLanguage,
+            )
+            if (turn.language != "en") {
+                HearingAction(
+                    title = "Keep this conversation in ${LanguageNames.english(turn.language)} and English",
+                    detail = "From here on, both directions between the two, instead of anything into English.",
+                    onClick = onPin,
+                )
+            }
+        }
+    }
+}
+
+/** One line of the long-press sheet: a title, what it does, and a whole row to tap. */
+@Composable
+private fun HearingAction(title: String, detail: String, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.bodyLarge)
+        Text(
+            detail,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 2.dp),
+        )
     }
 }
 
