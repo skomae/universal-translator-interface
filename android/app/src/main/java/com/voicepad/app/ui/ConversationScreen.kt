@@ -481,9 +481,9 @@ internal fun SubtitlePane(state: ConversationController.UiState, modifier: Modif
 
 /** Who is speaking, in the subtitle feed's plain words: never "Speaker 1/2". */
 private fun subtitleWho(turn: Turn, settings: ConversationController.Settings): String = when {
-    // Universal has no fixed pair: English is yours, anything else is the other person.
-    settings.mode == ConversationMode.UNIVERSAL ->
-        if (LanguageTags.isEnglish(turn.language)) "You" else "Them"
+    // Universal has no fixed pair: each turn says what language it is, for a reader
+    // who may not recognise the script at all.
+    settings.mode == ConversationMode.UNIVERSAL -> LanguageNames.label(turn.language)
     turn.language == settings.myLanguage -> "You"
     turn.language == settings.theirLanguage -> "Them"
     else -> LanguageNames.native(turn.language)
@@ -627,11 +627,15 @@ internal fun TranscriptPane(state: ConversationController.UiState, textSize: Int
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val who = ConversationController.speakerLabel(turn, state.settings.mode, state.settings.myLanguage)
-                        val label = if (state.settings.mode == ConversationMode.UNIVERSAL || turn.speaker != null) {
-                            "$who · "
-                        } else ""
+                        val universal = state.settings.mode == ConversationMode.UNIVERSAL
+                        val label = when {
+                            universal -> ""
+                            turn.speaker != null -> "$who · "
+                            else -> ""
+                        }
+                        val name = if (universal) LanguageNames.label(turn.language) else LanguageNames.native(turn.language)
                         Text(
-                            label + LanguageNames.native(turn.language) + if (isLive) " · speaking…" else "",
+                            label + name + if (isLive) " · speaking…" else "",
                             style = MaterialTheme.typography.labelLarge,
                             color = color,
                         )

@@ -193,13 +193,9 @@ class ConversationController(
         /** Who said [turn], for labels and the saved transcript. */
         fun speakerLabel(turn: Turn): String = speakerLabel(turn.speaker, turn.language)
 
-        /** Universal has no fixed pair: English is yours, anything else is the other person's. */
+        /** Universal has no fixed pair: a turn is named by its language, not by a speaker. */
         fun speakerLabel(turn: Turn, mode: ConversationMode, @Suppress("UNUSED_PARAMETER") myLanguage: String = "en"): String =
-            if (mode == ConversationMode.UNIVERSAL) {
-                if (LanguageTags.isEnglish(turn.language)) "You" else "Them"
-            } else {
-                speakerLabel(turn)
-            }
+            if (mode == ConversationMode.UNIVERSAL) LanguageNames.label(turn.language) else speakerLabel(turn)
 
         fun speakerLabel(speaker: SpeakerRef?, language: String): String = when (speaker?.source) {
             null -> LanguageNames.native(language)

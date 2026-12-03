@@ -10,6 +10,13 @@ object LanguageNames {
 
     fun english(code: String): String = LanguageTags.displayName(code)
 
+    /** The language named for both sides: "Japanese · 日本語"; once when the names match. */
+    fun label(code: String): String {
+        val english = english(code)
+        val native = native(code)
+        return if (native.equals(english, ignoreCase = true)) english else "$english · $native"
+    }
+
     /** The language's name in itself ("中文", "Español"), so each person can find their side. */
     fun native(code: String): String {
         if (code == "zh") return "中文"
