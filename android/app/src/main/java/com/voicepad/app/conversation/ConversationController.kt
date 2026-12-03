@@ -8,7 +8,7 @@ import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import com.voicepad.app.CrashGuard
-import com.voicepad.app.RecordingController
+import com.voicepad.app.TranslatorHost
 import com.voicepad.app.audio.AudioRecorder
 import com.voicepad.app.data.Note
 import com.voicepad.app.data.NoteStore
@@ -67,7 +67,7 @@ import kotlin.coroutines.cancellation.CancellationException
  */
 class ConversationController(
     private val context: Context,
-    private val notes: RecordingController,
+    private val host: TranslatorHost,
     val speech: SpeechOutput,
     val glasses: GlassesController,
 ) {
@@ -199,7 +199,7 @@ class ConversationController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val recorder = AudioRecorder()
     private val translator by lazy { EnglishTranslator(context) }
-    private val store: NoteStore get() = notes.store
+    private val store: NoteStore get() = host.store
 
     private val _state = MutableStateFlow(
         UiState(
@@ -356,7 +356,7 @@ class ConversationController(
         // Speakers are numbered afresh for each conversation (pausing keeps them).
         voices.reset()
         lastVoiceFor.clear()
-        notes.enterConversation()
+        host.enterConversation()
         _state.update { it.copy(visible = true) }
         prepareTranslation()
         if (settings.identifyVoices) ensureVoiceModel()
@@ -373,7 +373,7 @@ class ConversationController(
         speech.stop()
         releaseHeld()
         glasses.stop()
-        notes.leaveConversation()
+        host.leaveConversation()
     }
 
     /**
@@ -490,7 +490,7 @@ class ConversationController(
     fun toggleListening() = if (_state.value.listening) stopListening() else startListening()
 
     /**
-     * Answer to "VoicePad closed while [risky] — turn it off?". Either way
+     * Answer to "Universal closed while [risky] — turn it off?". Either way
      * the feature is no longer held back.
      */
     fun answerCrashPrompt(risky: CrashGuard.Risky, turnOff: Boolean) {
@@ -501,7 +501,7 @@ class ConversationController(
             CrashGuard.Risky.VOICE_ID -> changeSettings { it.copy(identifyVoices = false) }
             CrashGuard.Risky.OUTER_SCREEN -> changeSettings { it.copy(coverScreen = false) }
             CrashGuard.Risky.LOCAL_VOICE -> speech.setUseLocalVoices(false)
-            CrashGuard.Risky.LOCAL_LLM -> Unit // the LLM lives in RecordingController; MainActivity turns it off
+            CrashGuard.Risky.LOCAL_LLM -> Unit // no on-device LLM in this build
         }
         if (!_state.value.visible) return
         if (risky == CrashGuard.Risky.VOICE_ID && settings.identifyVoices) ensureVoiceModel()
@@ -554,7 +554,7 @@ class ConversationController(
         val wanted = settings.channels
         val fileName = "${UUID.randomUUID()}.wav"
         val file = File(store.recordingsDir, fileName)
-        val device = notes.beginConversationInput()
+        val device = host.beginConversationInput()
         // Mark the risky step before it runs, so a native crash while the
         // recorder opens several channels is caught too — not only one while
         // recording. It's cleared below once we're sure we're on one channel.
@@ -575,7 +575,7 @@ class ConversationController(
                 multiChannelMarked = false
                 CrashGuard.exit(CrashGuard.Risky.MULTI_CHANNEL)
             }
-            notes.endConversationInput()
+            host.endConversationInput()
             _state.update { it.copy(listening = false) }
             stopBackgroundService()
             showMessage(e.message ?: "Could not start the microphone.")
@@ -610,7 +610,7 @@ class ConversationController(
                     throw e
                 } catch (e: Throwable) {
                     // While the model is being switched, calls fail; that's not worth a message.
-                    if (notes.isEngineReady) showMessage("Transcription failed: ${e.message ?: e}")
+                    if (host.isEngineReady) showMessage("Transcription failed: ${e.message ?: e}")
                 }
             }
         }
@@ -636,13 +636,13 @@ class ConversationController(
             multiChannelMarked = false
             CrashGuard.exit(CrashGuard.Risky.MULTI_CHANNEL) // stopped cleanly
         }
-        notes.endConversationInput()
+        host.endConversationInput()
         val job = loopJob
         loopJob = null
         finishingJob = scope.launch {
             job?.cancelAndJoin()
             try {
-                if (notes.isEngineReady) step(s, final = true)
+                if (host.isEngineReady) step(s, final = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -676,7 +676,7 @@ class ConversationController(
         for (lane in s.lanes) feed(lane, now, final)
         val hearing = !final && s.lanes.any { it.detector?.inSpeech == true }
         if (_state.value.hearing != hearing) _state.update { it.copy(hearing = hearing) }
-        if (!notes.isEngineReady) { // audio waits in memory (and on disk) until the model is ready
+        if (!host.isEngineReady) { // audio waits in memory (and on disk) until the model is ready
             releaseHeldIfDue(s, now, hearing)
             return
         }
@@ -759,7 +759,7 @@ class ConversationController(
             if (!ChannelAttribution.owns(levels, channel)) return
         }
         val audio = recorder.channelSamples(channel, maxOf(0, span.start - PAD), span.end + PAD)
-        val transcript = notes.transcribeForConversation(audio)
+        val transcript = host.transcribeForConversation(audio)
         val text = transcript.text.trim()
         if (text.isEmpty()) return
 
@@ -867,7 +867,7 @@ class ConversationController(
         // The detector confirms speech ~0.25 s after it starts; back up a second.
         val from = maxOf(lane.quietAt - SR, lane.finishedUpTo, now - MAX_LIVE, 0)
         if (now - from < SR / 2) return
-        val result = notes.transcribeForConversation(recorder.channelSamples(lane.channel, from, now))
+        val result = host.transcribeForConversation(recorder.channelSamples(lane.channel, from, now))
         val text = result.text.trim()
         if (session !== s || !_state.value.listening) return
         if (text.isEmpty()) return
@@ -938,7 +938,7 @@ class ConversationController(
         val duration = recorder.sampleCount.toDouble() / SR
         recorder.writeError?.let { showMessage("Part of this recording couldn't be saved: $it") }
         if (turns.isEmpty()) {
-            if (!notes.isEngineReady && duration >= NoteStore.MIN_SECONDS) {
+            if (!host.isEngineReady && duration >= NoteStore.MIN_SECONDS) {
                 // The model never got ready: keep the audio, it's transcribed like any note.
                 store.update(s.noteId) { it.copy(status = TranscriptionStatus.PENDING, durationSeconds = duration) }
             } else {
@@ -950,7 +950,7 @@ class ConversationController(
         store.update(s.noteId) { note ->
             val done = note.withTranscription(
                 transcriptOf(s.number), RevisionSource.TRANSCRIPTION,
-                "Conversation · " + notes.state.value.activeEngine.shortName, language,
+                "Conversation · " + host.state.value.activeEngine.shortName, language,
             ).copy(status = TranscriptionStatus.DONE, durationSeconds = duration, partialText = null, lastError = null)
             // The translations are already in the transcript.
             val revision = done.revisions.lastOrNull()

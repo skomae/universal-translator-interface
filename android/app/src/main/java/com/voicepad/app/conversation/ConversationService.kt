@@ -200,7 +200,7 @@ class ConversationService : Service() {
         // promoted to a Live Update; silent, because it updates constantly.
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "Conversation", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "Shows while VoicePad listens in conversation mode"
+                description = "Shows while Universal is listening in conversation mode"
                 setSound(null, null)
                 enableVibration(false)
                 setShowBadge(false)

@@ -170,9 +170,7 @@ internal fun StagePane(
 @Composable
 private fun Hero(turn: Turn, phase: Phase, language: String, textSize: Int, color: Color, motion: Boolean) {
     val original = turn.language == language
-    // Double-tap types what this reader sees (finished turns only).
-    val typed = if (phase == Phase.LANDED) (turn.textIn(language) ?: turn.text) else ""
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).doubleTapToType(typed)) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
         Box(Modifier.width(5.dp).fillMaxHeight().background(color, RoundedCornerShape(3.dp)))
         Spacer(Modifier.width(10.dp))
         Column {
@@ -197,24 +195,17 @@ private fun Hero(turn: Turn, phase: Phase, language: String, textSize: Int, colo
                 }
                 if (phase != Phase.SPEAKING && phase != Phase.HOLDING) SpeakButton(turn, language, color)
             }
-            // Once it has landed, tap a word (when one side is Chinese) for its breakdown.
-            val landed = phase == Phase.LANDED
-            val mainLayout = remember { TextLayoutRef() }
-            val tapMain = if (landed) Modifier.tapWordsOf(turn, tappedTranslation = !original, mainLayout, typed) else Modifier
             if (original) {
-                SpokenText(turn, phase, textSize, tapMain, onLayout = { mainLayout.value = it })
+                SpokenText(turn, phase, textSize)
             } else {
-                TranslatedText(turn, phase, language, textSize, color, motion, tapMain, onLayout = { mainLayout.value = it })
+                TranslatedText(turn, phase, language, textSize, color, motion)
             }
             if (!original) {
-                val spokenLayout = remember { TextLayoutRef() }
                 Text(
                     turn.text + (if (turn.translationFailed) "  (not translated)" else ""),
                     fontSize = (textSize * 0.42f).coerceAtLeast(13f).sp,
                     lineHeight = (textSize * 0.55f).coerceAtLeast(16f).sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    onTextLayout = { spokenLayout.value = it },
-                    modifier = if (landed) Modifier.tapWordsOf(turn, tappedTranslation = false, spokenLayout, typed) else Modifier,
                 )
             }
         }
@@ -346,11 +337,9 @@ private fun rememberScramble(language: String, active: Boolean): State<String> {
 @Composable
 private fun HistoryTurn(turn: Turn, language: String, textSize: Int) {
     val size = (textSize * 0.5f).coerceAtLeast(15f)
-    val typed = turn.textIn(language) ?: turn.text
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).doubleTapToType(typed)) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
         Box(Modifier.width(5.dp).fillMaxHeight().background(speakerColor(turn.speaker).copy(alpha = 0.6f), RoundedCornerShape(3.dp)))
         Spacer(Modifier.width(10.dp))
-        val layout = remember { TextLayoutRef() }
         Text(
             turn.textIn(language) ?: turn.text,
             fontSize = size.sp,
@@ -358,9 +347,7 @@ private fun HistoryTurn(turn: Turn, language: String, textSize: Int) {
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
             maxLines = 6,
             overflow = TextOverflow.Ellipsis,
-            onTextLayout = { layout.value = it },
-            modifier = Modifier.weight(1f, fill = false)
-                .tapWordsOf(turn, tappedTranslation = language != turn.language && turn.translation != null, layout, typed),
+            modifier = Modifier.weight(1f, fill = false),
         )
         SpeakButton(turn, language, speakerColor(turn.speaker).copy(alpha = 0.8f))
     }

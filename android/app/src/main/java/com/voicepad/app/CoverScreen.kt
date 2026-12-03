@@ -19,6 +19,7 @@ import androidx.window.area.WindowAreaInfo
 import androidx.window.area.WindowAreaPresentationSessionCallback
 import androidx.window.area.WindowAreaSessionPresenter
 import androidx.window.core.ExperimentalWindowApi
+import com.voicepad.app.TranslatorHost
 import com.voicepad.app.conversation.ConversationController
 import com.voicepad.app.conversation.ConversationController.Cover
 import com.voicepad.app.ui.CoverStage
@@ -41,7 +42,7 @@ import kotlinx.coroutines.launch
 class CoverScreen(
     private val activity: ComponentActivity,
     private val conversation: ConversationController,
-    private val notes: RecordingController,
+    private val host: TranslatorHost,
 ) : WindowAreaPresentationSessionCallback {
     private val areas = runCatching { WindowAreaController.getOrCreate() }.getOrNull()
     private var rear: WindowAreaInfo? = null
@@ -128,7 +129,7 @@ class CoverScreen(
         this.session = session
         val compose = ComposeView(session.context).apply {
             setContent {
-                val state by notes.state.collectAsStateWithLifecycle()
+                val state by host.state.collectAsStateWithLifecycle()
                 VoicePadTheme(state.themeMode) { CoverStage(conversation) }
             }
         }

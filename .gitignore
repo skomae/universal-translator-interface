@@ -6,3 +6,7 @@
 /VoicePad/
 /VoicePad.xcodeproj/
 /VoicePadWidgets/
+
+# Fork work, not shipped
+.trash/
+screenshots/

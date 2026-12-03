@@ -1,0 +1,226 @@
+package com.voicepad.app
+
+import android.content.Context
+import androidx.core.content.edit
+import com.voicepad.app.audio.AudioInputs
+import com.voicepad.app.audio.InputDevice
+import com.voicepad.app.data.NoteStore
+import com.voicepad.app.transcription.AutoEngine
+import com.voicepad.app.transcription.EngineChoice
+import com.voicepad.app.transcription.ModelManager
+import com.voicepad.app.transcription.SherpaEngine
+import com.voicepad.app.transcription.SpeechEngine
+import com.voicepad.app.transcription.SpokenLanguage
+import com.voicepad.app.transcription.Transcript
+import com.voicepad.app.ui.ThemeMode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
+
+/**
+ * Everything conversation mode needs from the app: the saved-session store,
+ * the speech model, and the microphone.
+ *
+ * This replaced the notes app's controller (a 3,000-line recorder that also
+ * owned queues, rewrites, typing and model downloads). A translator has one
+ * engine and one microphone; this host is that, and nothing else.
+ */
+class TranslatorHost(
+    private val context: Context,
+    val store: NoteStore,
+) {
+    sealed interface EngineStatus {
+        data object Idle : EngineStatus
+        data class Loading(val progress: Double, val downloading: Boolean) : EngineStatus
+        data object Ready : EngineStatus
+        data class Failed(val message: String) : EngineStatus
+    }
+
+    data class UiState(
+        val engineStatus: EngineStatus = EngineStatus.Idle,
+        val engineChoice: EngineChoice = EngineChoice.PARAKEET_V3,
+        /** Models already on the phone. */
+        val installedEngines: Set<EngineChoice> = emptySet(),
+        /** The model actually in use. */
+        val activeEngine: EngineChoice = EngineChoice.PARAKEET_V3,
+        /** Chosen microphone's key; null means the phone picks (automatic). */
+        val selectedInputKey: String? = null,
+        /** Microphones currently connected. */
+        val inputDevices: List<InputDevice> = emptyList(),
+        /** Light, dark, pure black (OLED), or follow the phone. */
+        val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    )
+
+    private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val models = ModelManager(context)
+    private val inputs = AudioInputs(context)
+    private val engineMutex = Mutex()
+
+    /**
+     * The model to start with: the one last chosen, or, on a first run, one that
+     * understands both of the conversation's languages (Parakeet, the notes app's
+     * default, can't hear Mandarin at all).
+     */
+    private fun initialEngine(): EngineChoice {
+        prefs.getString("engine", null)?.let { stored ->
+            runCatching { EngineChoice.valueOf(stored) }.getOrNull()?.let { return it }
+        }
+        val conversation = context.getSharedPreferences("conversation", Context.MODE_PRIVATE)
+        val pair = (conversation.getString("myLanguage", null) ?: "en") to
+            (conversation.getString("theirLanguage", null) ?: "zh")
+        return EngineChoice.recommendedFor(pair.first, pair.second)
+    }
+
+    private val _state = MutableStateFlow(
+        UiState(
+            engineChoice = initialEngine(),
+            activeEngine = initialEngine(),
+            themeMode = prefs.getString("theme", null)
+                ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
+            inputDevices = inputs.devices.value,
+            selectedInputKey = prefs.getString("inputDevice", null),
+        )
+    )
+    val state: StateFlow<UiState> = _state.asStateFlow()
+
+    private var engine: SpeechEngine? = null
+    private var loadJob: Job? = null
+
+    private val spokenLanguage: SpokenLanguage = SpokenLanguage.AUTO
+
+    init {
+        scope.launch { inputs.devices.collect { list -> _state.update { it.copy(inputDevices = list) } } }
+    }
+
+    // region Engine
+
+    /** Loads (or downloads) the chosen model, once. */
+    fun loadEngine() {
+        val choice = _state.value.activeEngine
+        loadJob?.cancel()
+        loadJob = scope.launch {
+            val old = engineMutex.withLock { engine.also { engine = null } }
+            old?.release()
+            val downloading = !models.isInstalled(choice)
+            setStatus(EngineStatus.Loading(0.0, downloading))
+            try {
+                models.install(choice) { p ->
+                    scope.launch { if (_state.value.activeEngine == choice) setStatus(EngineStatus.Loading(p, true)) }
+                }
+                setStatus(EngineStatus.Loading(1.0, false))
+                val loaded = withContext(Dispatchers.Default) { createEngine(choice) }
+                engineMutex.withLock { engine = loaded }
+                setStatus(EngineStatus.Ready)
+                refreshInstalled()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                // A broken download should not stick around.
+                models.discard(choice)
+                setStatus(EngineStatus.Failed(e.message ?: e.toString()))
+            }
+        }
+    }
+
+    private fun createEngine(choice: EngineChoice): SpeechEngine =
+        if (choice.kind == EngineChoice.Kind.AUTO) {
+            AutoEngine(
+                parakeet = SherpaEngine(
+                    EngineChoice.PARAKEET_V3,
+                    models.directory(EngineChoice.PARAKEET_V3),
+                    spokenLanguage,
+                ),
+                senseVoice = SherpaEngine(
+                    EngineChoice.SENSE_VOICE,
+                    models.directory(EngineChoice.SENSE_VOICE),
+                    spokenLanguage,
+                ),
+                forced = spokenLanguage,
+            )
+        } else {
+            SherpaEngine(choice, models.directory(choice), spokenLanguage)
+        }
+
+    private fun setStatus(status: EngineStatus) = _state.update { it.copy(engineStatus = status) }
+
+    val isEngineReady: Boolean get() = _state.value.engineStatus == EngineStatus.Ready
+
+    /** Picks the speech model from now on (and loads it). */
+    fun setEngineChoice(choice: EngineChoice) {
+        if (choice == _state.value.engineChoice) return
+        prefs.edit { putString("engine", choice.name) }
+        _state.update { it.copy(engineChoice = choice, activeEngine = choice) }
+        loadEngine()
+    }
+
+    fun refreshInstalled() =
+        _state.update { s -> s.copy(installedEngines = EngineChoice.entries.filter(models::isInstalled).toSet()) }
+
+    /** Called whenever the app comes to the foreground: make sure the model is on its way. */
+    fun appBecameActive() {
+        if (engine == null && loadJob?.isActive != true) loadEngine()
+    }
+
+    /** One model call at a time, on a background thread. */
+    private suspend fun transcribe(samples: FloatArray, languageHint: String? = null, preview: Boolean = false): Transcript =
+        engineMutex.withLock {
+            val current = engine ?: throw IllegalStateException("The model isn't loaded.")
+            withContext(Dispatchers.Default) {
+                current.transcribe(samples, languageHint, preview)
+            }
+        }
+
+    // endregion
+
+    // region Conversation
+
+    suspend fun transcribeForConversation(samples: FloatArray): Transcript = transcribe(samples)
+
+    /** The chosen microphone for conversation mode (null = the phone's default), Bluetooth switched on. */
+    fun beginConversationInput(): android.media.AudioDeviceInfo? = inputs.beginRecording(_state.value.selectedInputKey)
+
+    fun endConversationInput() = inputs.endRecording()
+
+    /** Hands the microphone to conversation mode; the model load is shared with nothing else now. */
+    fun enterConversation() {
+        if (engine == null && loadJob?.isActive != true) loadEngine()
+    }
+
+    fun leaveConversation() = Unit
+
+    /** Channels the chosen microphone (or the built-in one) can record. */
+    fun conversationMicChannels(): Int {
+        val s = _state.value
+        val device = s.inputDevices.firstOrNull { it.key == s.selectedInputKey }
+            ?: s.inputDevices.firstOrNull { it.kind == "Built-in microphone" }
+        return device?.maxChannels ?: 2
+    }
+
+    // endregion
+
+    // region Settings
+
+    /** Chooses the mic to record from (null = automatic). */
+    fun setInput(key: String?) {
+        prefs.edit { putString("inputDevice", key) }
+        _state.update { it.copy(selectedInputKey = key) }
+    }
+
+    fun setTheme(mode: ThemeMode) {
+        prefs.edit { putString("theme", mode.name) }
+        _state.update { it.copy(themeMode = mode) }
+    }
+
+    // endregion
+}

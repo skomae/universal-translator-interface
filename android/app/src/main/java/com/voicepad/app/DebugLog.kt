@@ -39,7 +39,7 @@ object DebugLog {
             .getBoolean("debugLogEnabled", false)
     }
 
-    /** Turns writing on or off; does not persist (see `RecordingController.setDebugLog`). */
+    /** Turns writing on or off; does not persist. */
     fun setEnabled(value: Boolean) {
         enabled = value
     }

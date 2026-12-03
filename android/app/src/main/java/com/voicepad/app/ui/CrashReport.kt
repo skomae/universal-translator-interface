@@ -1,5 +1,7 @@
 package com.voicepad.app.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
@@ -36,7 +38,7 @@ fun CrashReportDialog() {
     }
     AlertDialog(
         onDismissRequest = ::dismiss,
-        title = { Text("VoicePad closed unexpectedly") },
+        title = { Text("Universal closed unexpectedly") },
         text = {
             SelectionContainer {
                 Text(
@@ -66,7 +68,7 @@ fun CrashReportDialog() {
 }
 
 /**
- * After VoicePad closed while a risky native feature was running (see
+ * After Universal closed while a risky native feature was running (see
  * [CrashGuard]): offer to turn that feature off before it runs again.
  */
 @Composable
@@ -75,7 +77,7 @@ fun CrashGuardDialog(risky: CrashGuard.Risky, onAnswer: (turnOff: Boolean) -> Un
     val report = remember { CrashLog.pending(context) }
     AlertDialog(
         onDismissRequest = {}, // needs an answer: the feature waits for it
-        title = { Text("VoicePad closed while ${risky.doing}") },
+        title = { Text("Universal closed while ${risky.doing}") },
         text = {
             Column {
                 Text(
@@ -106,4 +108,10 @@ fun CrashGuardDialog(risky: CrashGuard.Risky, onAnswer: (turnOff: Boolean) -> Un
             }) { Text(risky.keep) }
         },
     )
+}
+
+/** Copies a crash report so it can be pasted into a bug report. */
+fun copyToClipboard(context: android.content.Context, text: String) {
+    val clipboard = context.getSystemService(ClipboardManager::class.java)
+    clipboard.setPrimaryClip(ClipData.newPlainText("Universal crash report", text))
 }

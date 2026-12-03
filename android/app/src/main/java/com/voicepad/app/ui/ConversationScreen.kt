@@ -54,6 +54,7 @@ import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import android.widget.Toast
+import androidx.compose.ui.res.stringResource
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -104,8 +105,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.mlkit.nl.translate.TranslateLanguage
-import com.voicepad.app.RecordingController
-import com.voicepad.app.RecordingController.EngineStatus
+import com.voicepad.app.BuildConfig
+import com.voicepad.app.R
+import com.voicepad.app.TranslatorHost
+import com.voicepad.app.TranslatorHost.EngineStatus
 import com.voicepad.app.conversation.ConversationController
 import com.voicepad.app.conversation.ConversationController.Readiness
 import com.voicepad.app.conversation.ConversationLayout
@@ -114,7 +117,6 @@ import com.voicepad.app.conversation.SpeakerRef
 import com.voicepad.app.conversation.SpeakerSource
 import com.voicepad.app.conversation.Stage
 import com.voicepad.app.conversation.Turn
-import com.voicepad.app.zh.BreakdownRequest
 import com.voicepad.app.glasses.GlassesController
 import com.voicepad.app.glasses.GlassesScope
 import com.voicepad.app.glasses.GlassesScreen
@@ -131,9 +133,9 @@ import kotlinx.coroutines.delay
  * the middle where both can reach them.
  */
 @Composable
-fun ConversationScreen(conversation: ConversationController, notes: RecordingController, glasses: GlassesController) {
+fun ConversationScreen(conversation: ConversationController, host: TranslatorHost, glasses: GlassesController) {
     val state by conversation.state.collectAsStateWithLifecycle()
-    val notesState by notes.state.collectAsStateWithLifecycle()
+    val hostState by host.state.collectAsStateWithLifecycle()
     val speechState by conversation.speech.state.collectAsStateWithLifecycle()
     val glassesState by glasses.status.collectAsStateWithLifecycle()
     var showSettings by remember { mutableStateOf(false) }
@@ -152,7 +154,8 @@ fun ConversationScreen(conversation: ConversationController, notes: RecordingCon
         if (glasses.needsPermission()) setGlasses(true) else glasses.retry()
     }
 
-    BackHandler { conversation.close() }
+    // There is nowhere else to go, so back pauses listening rather than hiding the screen.
+    BackHandler(enabled = state.listening) { conversation.toggleListening() }
     // Nobody should have to tap the screen to keep it awake mid-conversation.
     val view = LocalView.current
     DisposableEffect(Unit) {
@@ -176,9 +179,9 @@ fun ConversationScreen(conversation: ConversationController, notes: RecordingCon
     val controls: @Composable () -> Unit = {
         ControlStrip(
             state = state,
-            notesState = notesState,
+            hostState = hostState,
             levels = levels,
-            onClose = conversation::close,
+            onClose = conversation::toggleListening,
             onToggle = conversation::toggleListening,
             onPick = { picking = it },
             onSwap = conversation::swapLanguages,
@@ -194,19 +197,16 @@ fun ConversationScreen(conversation: ConversationController, notes: RecordingCon
             },
             onSetLayout = conversation::setLayout,
             onDismissMessage = conversation::dismissMessage,
-            onRetryModels = { conversation.retryModels(); if (notesState.engineStatus is EngineStatus.Failed) notes.loadEngine() },
-            onUseEngine = notes::selectModel,
+            onRetryModels = { conversation.retryModels(); if (hostState.engineStatus is EngineStatus.Failed) host.loadEngine() },
+            onUseEngine = host::setEngineChoice,
             glasses = glassesState,
             onToggleGlasses = { setGlasses(!state.settings.glasses) },
             onLookForGlasses = lookForGlasses,
         )
     }
 
-    // Tapping a word of a Chinese turn opens its breakdown.
-    var breakdown by remember { mutableStateOf<BreakdownRequest?>(null) }
     CompositionLocalProvider(
         LocalSpeak provides SpeakActions(speechState, onSpeak = conversation::speak, onDismissError = conversation.speech::dismissError),
-        LocalWordTap provides { breakdown = it },
     ) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         if (state.fold != null || coverActive) {
@@ -249,7 +249,6 @@ fun ConversationScreen(conversation: ConversationController, notes: RecordingCon
     }
     }
 
-    breakdown?.let { WordBreakdownSheet(it, onDismiss = { breakdown = null }) }
     picking?.let { side ->
         LanguagePickerDialog(
             title = if (side == Side.MINE) "You speak" else "They speak",
@@ -264,7 +263,8 @@ fun ConversationScreen(conversation: ConversationController, notes: RecordingCon
     }
     if (showSettings) {
         ConversationSettingsSheet(
-            conversation, state, notesState, notes.conversationMicChannels(), glassesState,
+            conversation, state, hostState, host.conversationMicChannels(), glassesState,
+            onSetInput = host::setInput,
             onPick = { picking = it },
             onToggleGlasses = setGlasses,
             onLookForGlasses = lookForGlasses,
@@ -422,9 +422,7 @@ internal fun TranscriptPane(state: ConversationController.UiState, textSize: Int
             val newest = turn === newestFirst.first()
             val size = if (newest) textSize else (textSize * 0.7f).toInt()
             val color = speakerColor(turn.speaker)
-            // Double-tap types the translation if there is one, else what was said.
-            val typed = if (isLive) "" else turn.translation ?: turn.text
-            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).doubleTapToType(typed)) {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                 Box(Modifier.width(5.dp).fillMaxHeight().background(color, RoundedCornerShape(3.dp)))
                 Spacer(Modifier.width(10.dp))
                 Column {
@@ -438,28 +436,21 @@ internal fun TranscriptPane(state: ConversationController.UiState, textSize: Int
                         // Says the translation, for the other person.
                         SpeakButton(turn, turn.target, color)
                     }
-                    // Tap a word (when one side is Chinese) for its breakdown.
-                    val spokenLayout = remember { TextLayoutRef() }
                     Text(
                         turn.text,
                         fontSize = (size * 0.8f).sp,
                         lineHeight = (size * 0.95f).sp,
                         fontStyle = if (isLive) FontStyle.Italic else FontStyle.Normal,
-                        onTextLayout = { spokenLayout.value = it },
-                        modifier = Modifier.tapWordsOf(turn, tappedTranslation = false, spokenLayout, typed),
                     )
                     turn.romanization?.let {
                         Text(it, fontSize = (size * 0.45f).sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    val translatedLayout = remember { TextLayoutRef() }
                     Text(
                         "→ " + (turn.translation ?: if (turn.translationFailed) "(not translated)" else "…"),
                         fontSize = size.sp,
                         lineHeight = (size * 1.2f).sp,
                         fontWeight = if (newest) FontWeight.SemiBold else FontWeight.Normal,
                         color = MaterialTheme.colorScheme.primary,
-                        onTextLayout = { translatedLayout.value = it },
-                        modifier = Modifier.tapWordsOf(turn, tappedTranslation = true, translatedLayout, typed, prefix = 2),
                     )
                     turn.translationRomanization?.let {
                         Text(it, fontSize = (size * 0.45f).sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -474,7 +465,7 @@ internal fun TranscriptPane(state: ConversationController.UiState, textSize: Int
 @Composable
 internal fun ControlStrip(
     state: ConversationController.UiState,
-    notesState: RecordingController.UiState,
+    hostState: TranslatorHost.UiState,
     levels: FloatArray,
     onClose: () -> Unit,
     onToggle: () -> Unit,
@@ -494,7 +485,7 @@ internal fun ControlStrip(
     val settings = state.settings
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(vertical = 6.dp)) {
-            StatusLines(state, notesState, onDismissMessage, onRetryModels, onUseEngine, glasses, onLookForGlasses)
+            StatusLines(state, hostState, onDismissMessage, onRetryModels, onUseEngine, glasses, onLookForGlasses)
             val languages = @Composable { modifier: Modifier ->
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier, horizontalArrangement = Arrangement.Center) {
                     LanguageButton(settings.myLanguage) { onPick(Side.MINE) }
@@ -510,20 +501,14 @@ internal fun ControlStrip(
             Column {
             if (narrow) languages(Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
-                IconButton(onClick = onClose) { Icon(Icons.Default.Close, contentDescription = "Leave conversation mode") }
+                IconButton(onClick = onClose) { Icon(Icons.Default.Close, contentDescription = "Stop listening") }
                 val layoutButton = @Composable {
-                    // Tap to cycle through the layouts; drag up (or long-press) to pick one,
-                    // like the split button. The icon shows the current one.
-                    DragUpMenu(
-                        title = "Layout",
-                        options = ConversationLayout.entries,
-                        selected = state.layout,
-                        label = { it.label },
-                        icon = ::layoutIcon,
-                        onSelect = onSetLayout,
-                        onTap = onCycleLayout,
-                        description = "Layout: ${state.layout.label}. Tap for the next one; drag up or long-press to choose.",
-                        modifier = Modifier.size(40.dp).clip(CircleShape),
+                    // Tap to cycle through the layouts; the settings sheet picks one outright.
+                    IconButton(
+                        onClick = onCycleLayout,
+                        modifier = Modifier.size(40.dp).semantics {
+                            contentDescription = "Layout: ${state.layout.label}. Tap for the next one."
+                        },
                     ) {
                         Icon(layoutIcon(state.layout), contentDescription = null)
                     }
@@ -596,6 +581,8 @@ private fun LanguageButton(code: String, onClick: () -> Unit) {
             .padding(horizontal = 8.dp, vertical = 10.dp),
     )
 }
+
+private val RecordingRed = Color(0xFFD32F2F)
 
 @Composable
 private fun MicButton(
@@ -689,7 +676,7 @@ private fun ChannelMeters(levels: FloatArray) {
 @Composable
 private fun StatusLines(
     state: ConversationController.UiState,
-    notesState: RecordingController.UiState,
+    hostState: TranslatorHost.UiState,
     onDismissMessage: () -> Unit,
     onRetry: () -> Unit,
     onUseEngine: (EngineChoice) -> Unit,
@@ -699,21 +686,21 @@ private fun StatusLines(
     val settings = state.settings
     val lines = buildList<@Composable () -> Unit> {
         state.message?.let { add { StatusText(it, error = true, action = "OK", onAction = onDismissMessage) } }
-        when (val s = notesState.engineStatus) {
+        when (val s = hostState.engineStatus) {
             is EngineStatus.Loading -> add {
                 StatusText(if (s.downloading) "Downloading speech model… ${(s.progress * 100).toInt()}%" else "Loading speech model…")
             }
             is EngineStatus.Failed -> add { StatusText("Speech model failed: ${s.message}", error = true, action = "Retry", onAction = onRetry) }
             else -> {}
         }
-        val engine = notesState.activeEngine
+        val engine = hostState.activeEngine
         val missing = listOf(settings.myLanguage, settings.theirLanguage).filterNot(engine::understands)
         if (missing.isNotEmpty()) {
-            val recommended = EngineChoice.recommendedFor(settings.myLanguage, settings.theirLanguage, notesState.installedEngines)
+            val recommended = EngineChoice.recommendedFor(settings.myLanguage, settings.theirLanguage, hostState.installedEngines)
             add {
                 StatusText(
                     "${engine.shortName} doesn't understand ${missing.joinToString(" or ") { LanguageNames.english(it) }}." +
-                        if (recommended in notesState.installedEngines) "" else " ${recommended.shortName} is a ${recommended.approximateSize.removeSuffix(" download")} download.",
+                        if (recommended in hostState.installedEngines) "" else " ${recommended.shortName} is a ${recommended.approximateSize.removeSuffix(" download")} download.",
                     error = true,
                     action = "Use ${recommended.shortName}",
                     onAction = { onUseEngine(recommended) },
@@ -822,9 +809,10 @@ private fun LanguagePickerDialog(title: String, selected: String, onPick: (Strin
 private fun ConversationSettingsSheet(
     conversation: ConversationController,
     state: ConversationController.UiState,
-    notesState: RecordingController.UiState,
+    hostState: TranslatorHost.UiState,
     micChannels: Int,
     glasses: GlassesStatus,
+    onSetInput: (String?) -> Unit,
     onPick: (Side) -> Unit,
     onToggleGlasses: (Boolean) -> Unit,
     onLookForGlasses: () -> Unit,
@@ -869,12 +857,33 @@ private fun ConversationSettingsSheet(
                 Text("They speak", Modifier.weight(1f))
                 OutlinedButton(onClick = { onPick(Side.THEIRS) }) { Text(LanguageNames.english(settings.theirLanguage)) }
             }
-            val engine = notesState.activeEngine
-            val recommended = EngineChoice.recommendedFor(settings.myLanguage, settings.theirLanguage, notesState.installedEngines)
+            val engine = hostState.activeEngine
+            val recommended = EngineChoice.recommendedFor(settings.myLanguage, settings.theirLanguage, hostState.installedEngines)
             Text(
                 "Speech model: ${engine.displayName}. " +
                     if (engine.understands(settings.myLanguage) && engine.understands(settings.theirLanguage)) "It understands both languages."
                     else "Best for these languages: ${recommended.displayName} (${recommended.approximateSize}).",
+                style = MaterialTheme.typography.bodySmall, color = muted,
+            )
+
+            SectionTitle("Microphone")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = hostState.selectedInputKey == null,
+                    onClick = { onSetInput(null) },
+                    label = { Text("Automatic") },
+                )
+                hostState.inputDevices.forEach { device ->
+                    FilterChip(
+                        selected = hostState.selectedInputKey == device.key,
+                        onClick = { onSetInput(device.key) },
+                        label = { Text(device.name) },
+                    )
+                }
+            }
+            Text(
+                "Automatic lets the phone pick: the built-in mic, a headset, or a USB microphone when one is " +
+                    "plugged in.",
                 style = MaterialTheme.typography.bodySmall, color = muted,
             )
 
@@ -890,8 +899,8 @@ private fun ConversationSettingsSheet(
                     "2 or more: one mic per person — e.g. a two-transmitter wireless kit in stereo mode, a " +
                     "multi-channel USB interface, or the phone's own top and bottom mics with the phone between " +
                     "you. Each channel is one speaker, and speech that leaks into the other mics is ignored. " +
-                    "The mic is the one chosen in Settings → Microphone" +
-                    (notesState.inputDevices.firstOrNull { it.key == notesState.selectedInputKey }?.let { " (${it.name})." } ?: " (automatic)."),
+                    "Recording from: " +
+                    (hostState.inputDevices.firstOrNull { it.key == hostState.selectedInputKey }?.let { "${it.name}." } ?: "the phone's own choice."),
                 style = MaterialTheme.typography.bodySmall, color = muted,
             )
 
@@ -995,7 +1004,7 @@ private fun ConversationSettingsSheet(
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
             ToggleRow(
                 title = "Open when the phone is unfolded",
-                subtitle = "On a foldable, unfolding it opens conversation mode; folding it again goes back to notes.",
+                subtitle = "On a foldable, unfolding the phone starts listening again; folding it pauses.",
                 checked = settings.openOnUnfold,
                 onChange = conversation::setOpenOnUnfold,
             )
@@ -1003,10 +1012,13 @@ private fun ConversationSettingsSheet(
             Text(
                 "Listening carries on with the app in the background or the phone locked: a Conversation " +
                     "notification stays in the status bar, with Pause and Leave. Leaving conversation mode stops it. " +
-                    "Every conversation is also saved as a note, with its audio and the transcript with translations.",
+                    "Every conversation is also kept in history, with its audio and the transcript with translations.",
                 style = MaterialTheme.typography.bodySmall, color = muted,
             )
             TextButton(onClick = { conversation.clearTurns(); onDismiss() }) { Text("Clear the screen") }
+            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            Text(stringResource(R.string.app_tagline), style = MaterialTheme.typography.titleSmall)
+            Text("Version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = muted)
             Spacer(Modifier.height(32.dp))
         }
     }

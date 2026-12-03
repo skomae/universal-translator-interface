@@ -1,18 +1,13 @@
-# voicepad
+# Universal — Translator International
 
-On-device voice notes: recording starts the moment the app opens, speech is
-transcribed locally into live bubbles, silence is trimmed and pauses split
-utterances.
+Two-way live speech translation, on the phone: open the app and it is already
+listening; each utterance is transcribed on-device, translated into the other
+language, shown in big text for face-to-face conversation, read aloud, and
+mirrored to Even Realities G1 glasses.
 
-- [`android/`](android/README.md) — the Android app (sherpa-onnx: Parakeet,
-  SenseVoice, Whisper; live translation; conversation mode).
-- [`linux/`](linux/README.md) — native GTK 4 / libadwaita desktop app, shipped
-  as a Flatpak for Fedora Atomic (Silverblue, Bluefin…) and any other distro;
-  same sherpa-onnx models as Android (Parakeet, SenseVoice, Whisper).
-- [`web/`](web/README.md) — browser/PWA demo of the same flow with the smallest
-  English model (Whisper tiny.en, ~41 MB), installable and offline-capable:
-  <https://voicepad.fr1.x0t.cc>.
-- [`docs/wasm-plan.md`](docs/wasm-plan.md) — how the web version maps onto the
-  Android architecture, and what is still open.
-- [`MANIFESTO.md`](MANIFESTO.md) — what VoicePad is for, the ten commitments it
-  is held to, and the current priorities.
+- [`android/`](android/README.md) — the Android app (`applicationId`
+  `com.universaltranslator.app`; sherpa-onnx speech models, ML Kit translation,
+  G1 glasses).
+- `web/`, `linux/` and `docs/` are the upstream VoicePad sources this fork was
+  made from; they are not part of Universal and have not been changed.
+- [`MANIFESTO.md`](MANIFESTO.md) — the upstream product's commitments.

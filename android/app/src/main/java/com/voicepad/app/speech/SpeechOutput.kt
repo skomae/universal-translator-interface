@@ -379,7 +379,7 @@ internal fun missingVoiceMessage(language: String, declinedVoice: String?): Stri
     if (declinedVoice != null) {
         "This phone has no text-to-speech engine, and $declinedVoice doesn't know a word in this line."
     } else {
-        "This phone has no text-to-speech engine, and VoicePad's own voices only cover English and Mandarin — not “$language”."
+        "This phone has no text-to-speech engine, and Universal's own voices only cover English and Mandarin — not “$language”."
     }
 
 /**

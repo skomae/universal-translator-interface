@@ -11,11 +11,10 @@ import java.io.File
 /**
  * Qwen3-ASR 0.6B (Alibaba's Qwen team: English, Mandarin and 50 more
  * languages, including sentences that mix them), through sherpa-onnx. Too
- * slow for the live preview; used for the "final pass" over a finished
- * note's audio (see [FinalPass]). The same model the Mac app's final pass
- * runs, exported to ONNX instead of Core ML.
+ * slow for conversation mode's live preview; kept for higher-quality passes
+ * over longer audio.
  *
- * Not thread-safe; [FinalPass] serialises access.
+ * Not thread-safe: one recogniser must not be used from two calls at once.
  */
 class Qwen3AsrEngine(modelDir: File) {
     private val recognizer: OfflineRecognizer

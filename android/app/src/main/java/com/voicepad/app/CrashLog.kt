@@ -71,7 +71,7 @@ object CrashLog {
     }
 
     private fun header(time: Long = System.currentTimeMillis()) =
-        "VoicePad $version · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · " +
+        "Universal $version · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · " +
             "${Build.MANUFACTURER} ${Build.MODEL}\n" +
             SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(time)) + "\n"
 

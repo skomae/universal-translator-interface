@@ -8,26 +8,22 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <!-- The floating Shizuku-typing bubble draws over other apps. -->
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Android 16 Live Updates: the recording notification as a status-bar chip. -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
-    <!-- Bluetooth HID keyboard emulation (type-as-keyboard). -->
+    <!-- Bluetooth for the glasses (the legacy pair is for phones before Android 12). -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-    <!-- Only to make the phone discoverable while a host pairs with it. -->
-    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
-    <!-- Finding nearby computers to pair with as a keyboard; never used for location. -->
+    <!-- Finding the Even Realities G1 glasses; never used for location. -->
     <uses-permission
         android:name="android.permission.BLUETOOTH_SCAN"
         android:usesPermissionFlags="neverForLocation"
         tools:targetApi="s" />
     <!-- Android 11 needs location permission for Bluetooth discovery. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
-    <!-- Keyboard mode and the Even Realities G1 glasses are both optional: don't
-         hide the app from phones without Bluetooth. The G1 is Bluetooth LE only. -->
+    <!-- The Even Realities G1 glasses are optional: don't hide the app from
+         phones without Bluetooth. The G1 is Bluetooth LE only. -->
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 
@@ -67,40 +63,11 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- Shizuku: receives the shell-identity binder so VoicePad can inject
-             keystrokes into whichever field has focus (the floating-widget path). -->
-        <provider
-            android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="${applicationId}.shizuku"
-            android:multiprocess="false"
-            android:enabled="true"
-            android:exported="true"
-            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
-
-        <service
-            android:name=".audio.RecordingService"
-            android:exported="false"
-            android:foregroundServiceType="microphone" />
-
         <!-- Keeps conversation mode listening (and the glasses updating) with the app
              in the background or the phone locked. -->
         <service
             android:name=".conversation.ConversationService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
-
-        <!-- VoicePad's keyboard: search/paste notes and a no-autocorrect keypad. -->
-        <service
-            android:name=".ime.VoicePadImeService"
-            android:exported="true"
-            android:label="@string/ime_name"
-            android:permission="android.permission.BIND_INPUT_METHOD">
-            <intent-filter>
-                <action android:name="android.view.InputMethod" />
-            </intent-filter>
-            <meta-data
-                android:name="android.view.im"
-                android:resource="@xml/ime_method" />
-        </service>
     </application>
 </manifest>
