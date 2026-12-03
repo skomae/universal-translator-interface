@@ -488,7 +488,7 @@ class ConversationController(
             }
             log("engine=${host.state.value.activeEngine} pairs=${files.size / 2}")
             val recut = SwitchRecut { samples, hint ->
-                host.transcribeForConversation(samples, hint)?.text
+                host.transcribeForConversation(samples, hint)?.let { SwitchRecut.Hearing(it.text, it.language) }
             }
             for (i in 0 until files.size - 1 step 2) {
                 val a = WavFile.read(files[i]) ?: continue
@@ -523,8 +523,8 @@ class ConversationController(
                     log("  SPLIT: none")
                 } else {
                     val seconds = split.cut / SR.toFloat()
-                    log("  LEFT  (${"%.2f".format(seconds)}s, pause=${split.quiet}): ${split.leftText}")
-                    log("  RIGHT: ${split.rightText}")
+                    log("  LEFT  [${split.leftLanguage}] (${"%.2f".format(seconds)}s, pause=${split.quiet}): ${split.leftText}")
+                    log("  RIGHT [${split.rightLanguage}]: ${split.rightText}")
                 }
             }
             log("DONE")
@@ -1031,6 +1031,7 @@ class ConversationController(
         // moment near where the switch should be, and listen to each half in its language.
         // The cut does not have to be exact — a word on the wrong side still translates.
         var turnText = text
+        var turnLanguage = language
         var turnStart = span.start
         var wasSplit = false
         if (mode == ConversationMode.UNIVERSAL && previous != null && previous.session == s.number &&
@@ -1041,7 +1042,9 @@ class ConversationController(
         ) {
             val unionStart = maxOf(0, previous.start - PAD)
             val unionAudio = recorder.channelSamples(channel, unionStart, span.end + PAD)
-            val recut = SwitchRecut { samples, hint -> host.transcribeForConversation(samples, hint)?.text }
+            val recut = SwitchRecut { samples, hint ->
+                host.transcribeForConversation(samples, hint)?.let { SwitchRecut.Hearing(it.text, it.language) }
+            }
             val split = runCatching {
                 recut.split(
                     unionAudio,
@@ -1055,9 +1058,10 @@ class ConversationController(
             if (split != null) {
                 // Two turns, each half in its own language.
                 val left = previous.copy(
+                    language = split.leftLanguage,
                     text = split.leftText,
                     end = unionStart + split.cut,
-                    romanization = translator.romanize(previous.language, split.leftText),
+                    romanization = translator.romanize(split.leftLanguage, split.leftText),
                     translation = null,
                     translationFailed = false,
                     untranslatable = false,
@@ -1070,6 +1074,7 @@ class ConversationController(
                 }
                 translate(left.id)
                 turnText = split.rightText
+                turnLanguage = split.rightLanguage
                 turnStart = unionStart + split.cut
                 wasSplit = true
             } else {
@@ -1110,15 +1115,15 @@ class ConversationController(
             previous?.id !in spokenTurns // already read aloud: what follows is read as its own turn
         ) {
             val joined = Turns.join(previous!!.text, turnText)
-            previous.copy(text = joined, end = span.end, romanization = translator.romanize(language, joined), pending = true)
+            previous.copy(text = joined, end = span.end, romanization = translator.romanize(turnLanguage, joined), pending = true)
         } else {
             Turn(
-                id = nextTurnId++, session = s.number, speaker = speaker, language = language, text = turnText,
-                target = if (mode == ConversationMode.UNIVERSAL) UniversalPipeline.TARGET else ConversationLanguages.target(pair, language),
+                id = nextTurnId++, session = s.number, speaker = speaker, language = turnLanguage, text = turnText,
+                target = if (mode == ConversationMode.UNIVERSAL) UniversalPipeline.TARGET else ConversationLanguages.target(pair, turnLanguage),
                 // Until the real translation lands, the preview's is better than nothing.
-                translation = _state.value.live?.takeIf { it.language == language }?.translation,
+                translation = _state.value.live?.takeIf { it.language == turnLanguage }?.translation,
                 pending = true,
-                romanization = translator.romanize(language, turnText), start = turnStart, end = span.end,
+                romanization = translator.romanize(turnLanguage, turnText), start = turnStart, end = span.end,
             )
         }
         // Sounds unfinished: hold it open rather than translate a fragment.

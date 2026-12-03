@@ -7,13 +7,22 @@ package com.voicepad.app.conversation
  * pair and listening again in halves puts each side back into its own language. The cut is
  * guessed from a couple of syllables at the new language's pace, then moved to the quietest
  * moment nearby — people usually pause when they change language.
+ *
+ * Each half keeps the language its own transcription reports when that language is a close
+ * neighbour of the one asked for (Spanish/Portuguese, Serbian/Croatian, Czech/Slovak…):
+ * the model hearing Portuguese where Spanish was expected is information, not noise.
  */
 class SwitchRecut(
-    private val transcribe: suspend (FloatArray, String?) -> String?,
+    private val transcribe: suspend (FloatArray, String?) -> Hearing?,
 ) {
+    /** What one half was heard as: its text, and the language the model itself named. */
+    data class Hearing(val text: String, val language: String? = null)
+
     data class Split(
         val leftText: String,
         val rightText: String,
+        val leftLanguage: String,
+        val rightLanguage: String,
         /** Samples into the union where the cut landed. */
         val cut: Int,
         /** True when the cut landed in an actual pause. */
@@ -41,11 +50,21 @@ class SwitchRecut(
         val estimate = ((join / sampleRate.toFloat()) - absorbed) / unionSeconds
         val cut = LanguageCut.find(union, estimate, sampleRate) ?: return null
         if (cut.index <= 0 || cut.index >= union.size) return null
-        val left = transcribe(union.copyOfRange(0, cut.index), previousLanguage)?.trim().orEmpty()
-        val right = transcribe(union.copyOfRange(cut.index, union.size), newLanguage)?.trim().orEmpty()
-        if (left.isEmpty() || right.isEmpty()) return null
-        if (!fits(left, previousLanguage) || !fits(right, newLanguage)) return null
-        return Split(left, right, cut.index, cut.quiet)
+        val left = transcribe(union.copyOfRange(0, cut.index), previousLanguage) ?: return null
+        val right = transcribe(union.copyOfRange(cut.index, union.size), newLanguage) ?: return null
+        val leftText = left.text.trim()
+        val rightText = right.text.trim()
+        if (leftText.isEmpty() || rightText.isEmpty()) return null
+        val leftLanguage = settle(previousLanguage, left.language)
+        val rightLanguage = settle(newLanguage, right.language)
+        if (!fits(leftText, leftLanguage) || !fits(rightText, rightLanguage)) return null
+        return Split(leftText, rightText, leftLanguage, rightLanguage, cut.index, cut.quiet)
+    }
+
+    /** Keep the language asked for, unless the model named a close neighbour instead. */
+    private fun settle(requested: String, heard: String?): String {
+        if (heard == null || heard == requested) return requested
+        return if (ConfusableLanguages.siblings(requested, heard)) heard else requested
     }
 
     /** The text is allowed to be script-less (numbers, names); a wrong script is not. */
