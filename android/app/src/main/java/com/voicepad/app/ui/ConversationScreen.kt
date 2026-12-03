@@ -116,6 +116,7 @@ import com.voicepad.app.conversation.ConversationController.Readiness
 import com.voicepad.app.conversation.ConversationLayout
 import com.voicepad.app.conversation.ConversationMode
 import com.voicepad.app.conversation.LanguageNames
+import com.voicepad.app.conversation.PinyinRuby
 import com.voicepad.app.conversation.SpeakerRef
 import com.voicepad.app.conversation.SpeakerSource
 import com.voicepad.app.conversation.Stage
@@ -557,31 +558,72 @@ private fun SubtitleTurn(turn: Turn, textSize: Int, label: String?) {
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 if (!awaiting && turn.language != "en") {
-                    // English readers can't read Chinese: pinyin sits above the characters.
-                    val pinyin = if (turn.language == "zh") {
-                        turn.romanization ?: DeviceRomanizer.mandarinPinyin(turn.text, turn.language)
+                    // English readers can't read Chinese: pinyin sits above the characters,
+                    // one syllable over each one, so the sound can be tied to the shape.
+                    val ruby = if (turn.language == "zh") {
+                        val pinyin = turn.romanization ?: DeviceRomanizer.mandarinPinyin(turn.text, turn.language)
+                        PinyinRuby.rows(turn.text, pinyin) { DeviceRomanizer.usualReading(it) }
+                            .takeIf(PinyinRuby::usable)
                     } else null
-                    pinyin?.let {
+                    if (ruby != null) {
+                        RubyPinyin(ruby)
+                    } else {
+                        val pinyin = if (turn.language == "zh") {
+                            turn.romanization ?: DeviceRomanizer.mandarinPinyin(turn.text, turn.language)
+                        } else null
+                        pinyin?.let {
+                            Text(
+                                it,
+                                fontSize = 13.sp,
+                                lineHeight = (13 * 1.3f).sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                        }
                         Text(
-                            it,
-                            fontSize = 13.sp,
-                            lineHeight = (13 * 1.3f).sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            turn.text,
+                            fontSize = 16.sp,
+                            lineHeight = (16 * 1.35f).sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 6.dp),
+                            modifier = Modifier.padding(top = if (pinyin != null) 3.dp else 6.dp),
                         )
                     }
-                    Text(
-                        turn.text,
-                        fontSize = 16.sp,
-                        lineHeight = (16 * 1.35f).sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = if (pinyin != null) 3.dp else 6.dp),
-                    )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Pinyin above each character: one column per character, wrapping like a line of text.
+ * Columns without a syllable keep the same height, so the characters stay level.
+ */
+@Composable
+private fun RubyPinyin(pieces: List<PinyinRuby.Piece>, size: Int = 16) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier.padding(top = 6.dp).fillMaxWidth(),
+    ) {
+        pieces.forEach { piece ->
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    piece.pinyin ?: "",
+                    fontSize = (size * 0.6f).sp,
+                    lineHeight = (size * 0.68f).sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    maxLines = 1,
+                )
+                Text(
+                    piece.text,
+                    fontSize = size.sp,
+                    lineHeight = (size * 1.1f).sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                )
             }
         }
     }
@@ -648,19 +690,28 @@ internal fun TranscriptPane(state: ConversationController.UiState, textSize: Int
                         // Says the translation, for the other person.
                         SpeakButton(turn, turn.target, color)
                     }
-                    // Pinyin above the Chinese: generated when the turn has none stored.
+                    // Pinyin above the Chinese: generated when the turn has none stored,
+                    // one syllable over each character so they can be learned together.
                     val pinyin = if (turn.language == "zh") {
                         turn.romanization ?: DeviceRomanizer.mandarinPinyin(turn.text, turn.language)
                     } else null
-                    pinyin?.let {
-                        Text(it, fontSize = (size * 0.45f).sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val ruby = if (pinyin != null) {
+                        PinyinRuby.rows(turn.text, pinyin) { DeviceRomanizer.usualReading(it) }
+                            .takeIf(PinyinRuby::usable)
+                    } else null
+                    if (ruby != null) {
+                        RubyPinyin(ruby, size = (size * 0.8f).toInt())
+                    } else {
+                        pinyin?.let {
+                            Text(it, fontSize = (size * 0.45f).sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text(
+                            turn.text,
+                            fontSize = (size * 0.8f).sp,
+                            lineHeight = (size * 0.95f).sp,
+                            fontStyle = if (isLive) FontStyle.Italic else FontStyle.Normal,
+                        )
                     }
-                    Text(
-                        turn.text,
-                        fontSize = (size * 0.8f).sp,
-                        lineHeight = (size * 0.95f).sp,
-                        fontStyle = if (isLive) FontStyle.Italic else FontStyle.Normal,
-                    )
                     turn.romanization?.takeIf { pinyin == null }?.let {
                         Text(it, fontSize = (size * 0.45f).sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
