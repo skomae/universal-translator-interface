@@ -305,6 +305,14 @@ class ConversationController(
         if (_state.value.visible) prepareTranslation()
     }
 
+    /** '中文 ⇄ English': the pair the app is best at, selected from a language picker. */
+    fun chooseChinesePair() {
+        if (settings.mode == ConversationMode.PAIRED && settings.myLanguage == "en" && settings.theirLanguage == "zh") return
+        changeSettings { it.copy(myLanguage = "en", theirLanguage = "zh", mode = ConversationMode.PAIRED) }
+        clearTurns()
+        if (_state.value.visible) prepareTranslation()
+    }
+
     /** 'All languages → English': the universal rule, selected from a language picker. */
     fun chooseUniversal() {
         if (settings.mode == ConversationMode.UNIVERSAL) return

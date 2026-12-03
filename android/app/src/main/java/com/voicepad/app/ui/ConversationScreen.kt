@@ -43,7 +43,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
@@ -182,8 +181,6 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
     }
 
     val settings = state.settings
-    // Closing pauses: it never leaves the screen, so there's nothing to hide.
-    val pause: () -> Unit = { if (state.listening) conversation.toggleListening() }
     // Read while drawing, so the microphone level moves the glow without recomposing the text.
     val level = { levels.maxOrNull() ?: 0f }
     val coverActive = state.cover == ConversationController.Cover.ACTIVE
@@ -192,7 +189,6 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
             state = state,
             hostState = hostState,
             levels = levels,
-            onClose = pause,
             onToggle = conversation::toggleListening,
             onPick = { picking = it },
             onSwap = conversation::swapLanguages,
@@ -269,6 +265,16 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
             selected = if (side == Side.MINE) settings.myLanguage else settings.theirLanguage,
             exclude = setOf(if (side == Side.MINE) settings.theirLanguage else settings.myLanguage),
             universalSelected = settings.mode == ConversationMode.UNIVERSAL,
+            pairSelected = settings.mode == ConversationMode.PAIRED &&
+                settings.myLanguage == "en" && settings.theirLanguage == "zh",
+            onPickPair = {
+                conversation.chooseChinesePair()
+                // The pair is tuned for SenseVoice + Parakeet; switch only when that model is already here.
+                if (EngineChoice.AUTO_ASIAN in hostState.installedEngines && hostState.activeEngine != EngineChoice.AUTO_ASIAN) {
+                    host.setEngineChoice(EngineChoice.AUTO_ASIAN)
+                }
+                picking = null
+            },
             onPickUniversal = {
                 conversation.chooseUniversal()
                 picking = null
@@ -682,7 +688,6 @@ internal fun ControlStrip(
     state: ConversationController.UiState,
     hostState: TranslatorHost.UiState,
     levels: FloatArray,
-    onClose: () -> Unit,
     onToggle: () -> Unit,
     onPick: (Side) -> Unit,
     onSwap: () -> Unit,
@@ -720,10 +725,10 @@ internal fun ControlStrip(
             Column {
             if (narrow) languages(Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
-                IconButton(onClick = onClose) { Icon(Icons.Default.Close, contentDescription = "Stop listening") }
                 if (narrow) {
                     Spacer(Modifier.weight(1f))
                 } else {
+                    Spacer(Modifier.width(8.dp))
                     languages(Modifier.weight(1f))
                 }
                 MicButton(
@@ -1053,7 +1058,9 @@ internal fun LanguagePickerDialog(
     selected: String,
     exclude: Set<String> = emptySet(),
     universalSelected: Boolean = false,
+    pairSelected: Boolean = false,
     onPickUniversal: (() -> Unit)? = null,
+    onPickPair: (() -> Unit)? = null,
     onPick: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1066,29 +1073,25 @@ internal fun LanguagePickerDialog(
         title = { Text(title) },
         text = {
             LazyColumn(Modifier.height(420.dp)) {
-                if (onPickUniversal != null) {
-                    item(key = "universal") {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { onPickUniversal?.invoke() }
-                                .background(if (universalSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                        ) {
-                            Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                                Text(
-                                    "All ${TranslateLanguage.getAllLanguages().size} languages",
-                                    fontWeight = if (universalSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                )
-                                Text(
-                                    "Anything you hear, into English",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                if (onPickUniversal != null || onPickPair != null) {
+                    item(key = "special") {
+                        onPickPair?.let { pick ->
+                            PickerSpecial(
+                                icon = Icons.Default.SwapHoriz,
+                                title = "中文 ⇄ English",
+                                subtitle = "Two-way. Pinyin, tuned Chinese speech, both directions.",
+                                selected = pairSelected,
+                                onClick = pick,
+                            )
+                        }
+                        onPickUniversal?.let { pick ->
+                            PickerSpecial(
+                                icon = Icons.Default.Public,
+                                title = "All ${TranslateLanguage.getAllLanguages().size} languages",
+                                subtitle = "Anything you hear, into English",
+                                selected = universalSelected,
+                                onClick = pick,
+                            )
                         }
                         HorizontalDivider(Modifier.padding(vertical = 4.dp))
                     }
@@ -1111,6 +1114,36 @@ internal fun LanguagePickerDialog(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** A picker row that chooses a whole mode (the Chinese pair, or everything into English). */
+@Composable
+private fun PickerSpecial(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+            Text(title, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -1197,6 +1230,21 @@ private fun ConversationSettingsSheet(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("They speak", Modifier.weight(1f))
                     OutlinedButton(onClick = { onPick(Side.THEIRS) }) { Text(LanguageNames.english(settings.theirLanguage)) }
+                }
+                if (settings.myLanguage == "en" && settings.theirLanguage == "zh" &&
+                    hostState.activeEngine != EngineChoice.AUTO_ASIAN
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Chinese is tuned for ${EngineChoice.AUTO_ASIAN.shortName}: it hears Mandarin and English, picked per sentence.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = muted,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
+                        TextButton(onClick = { onUseEngine(EngineChoice.AUTO_ASIAN) }) {
+                            Text(if (EngineChoice.AUTO_ASIAN in hostState.installedEngines) "Use" else "${EngineChoice.AUTO_ASIAN.sizeMb} MB")
+                        }
+                    }
                 }
             }
             val engine = hostState.activeEngine
