@@ -43,7 +43,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
@@ -182,8 +181,6 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
     }
 
     val settings = state.settings
-    // Closing pauses: it never leaves the screen, so there's nothing to hide.
-    val pause: () -> Unit = { if (state.listening) conversation.toggleListening() }
     // Read while drawing, so the microphone level moves the glow without recomposing the text.
     val level = { levels.maxOrNull() ?: 0f }
     val coverActive = state.cover == ConversationController.Cover.ACTIVE
@@ -192,7 +189,6 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
             state = state,
             hostState = hostState,
             levels = levels,
-            onClose = pause,
             onToggle = conversation::toggleListening,
             onPick = { picking = it },
             onSwap = conversation::swapLanguages,
@@ -688,7 +684,6 @@ internal fun ControlStrip(
     state: ConversationController.UiState,
     hostState: TranslatorHost.UiState,
     levels: FloatArray,
-    onClose: () -> Unit,
     onToggle: () -> Unit,
     onPick: (Side) -> Unit,
     onSwap: () -> Unit,
@@ -726,10 +721,10 @@ internal fun ControlStrip(
             Column {
             if (narrow) languages(Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
-                IconButton(onClick = onClose) { Icon(Icons.Default.Close, contentDescription = "Stop listening") }
                 if (narrow) {
                     Spacer(Modifier.weight(1f))
                 } else {
+                    Spacer(Modifier.width(8.dp))
                     languages(Modifier.weight(1f))
                 }
                 MicButton(
