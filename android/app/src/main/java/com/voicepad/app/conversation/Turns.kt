@@ -48,6 +48,8 @@ data class Turn(
     val target: String,
     val translation: String? = null,
     val translationFailed: Boolean = false,
+    /** No English exists on-device for this language: show the original and its romanisation instead. */
+    val untranslatable: Boolean = false,
     /** [translation] is missing or out of date: the turn is held open or being translated. */
     val pending: Boolean = false,
     /** Held open, untranslated, because it sounds unfinished: the speaker may be thinking. */

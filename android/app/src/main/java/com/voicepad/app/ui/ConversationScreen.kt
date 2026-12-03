@@ -501,9 +501,10 @@ internal fun subtitleTextScale(chars: Int): Float = when {
 private fun SubtitleTurn(turn: Turn, textSize: Int, label: String?) {
     val accent = if (turn.speaker != null) speakerColor(turn.speaker) else MaterialTheme.colorScheme.primary
     val english = turn.textIn("en")
+    val untranslatable = turn.untranslatable && english == null
     val big = english ?: turn.text
     // No English yet (still being translated, or still being spoken): the original stands in.
-    val awaiting = english == null
+    val awaiting = english == null && !untranslatable
     val size = textSize * subtitleTextScale(big.length)
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
         Box(Modifier.width(3.dp).fillMaxHeight().background(accent, RoundedCornerShape(1.5.dp)))
@@ -517,39 +518,64 @@ private fun SubtitleTurn(turn: Turn, textSize: Int, label: String?) {
                     modifier = Modifier.padding(bottom = 4.dp),
                 )
             }
-            Text(
-                big,
-                fontSize = size.sp,
-                lineHeight = (size * 1.22f).sp,
-                fontWeight = FontWeight.Medium,
-                fontStyle = if (awaiting) FontStyle.Italic else FontStyle.Normal,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            if (!awaiting && turn.language != "en") {
-                // English readers can't read Chinese: pinyin sits above the characters.
-                val pinyin = if (turn.language == "zh") {
-                    turn.romanization ?: DeviceRomanizer.mandarinPinyin(turn.text, turn.language)
-                } else null
-                pinyin?.let {
+            if (untranslatable) {
+                // No English on-device for this language: the transcript is the subtitle,
+                // with its pronunciation in Latin letters above it, as pinyin is for Chinese.
+                val guide = turn.romanization
+                    ?: if (turn.language == "zh") DeviceRomanizer.mandarinPinyin(turn.text, turn.language) else null
+                guide?.takeIf { it.isNotBlank() && it != turn.text }?.let {
                     Text(
                         it,
                         fontSize = 13.sp,
                         lineHeight = (13 * 1.3f).sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                        maxLines = 2,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 6.dp),
+                        modifier = Modifier.padding(bottom = 4.dp),
                     )
                 }
                 Text(
                     turn.text,
-                    fontSize = 16.sp,
-                    lineHeight = (16 * 1.35f).sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = if (pinyin != null) 3.dp else 6.dp),
+                    fontSize = size.sp,
+                    lineHeight = (size * 1.22f).sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
+            } else {
+                Text(
+                    big,
+                    fontSize = size.sp,
+                    lineHeight = (size * 1.22f).sp,
+                    fontWeight = FontWeight.Medium,
+                    fontStyle = if (awaiting) FontStyle.Italic else FontStyle.Normal,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (!awaiting && turn.language != "en") {
+                    // English readers can't read Chinese: pinyin sits above the characters.
+                    val pinyin = if (turn.language == "zh") {
+                        turn.romanization ?: DeviceRomanizer.mandarinPinyin(turn.text, turn.language)
+                    } else null
+                    pinyin?.let {
+                        Text(
+                            it,
+                            fontSize = 13.sp,
+                            lineHeight = (13 * 1.3f).sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                    Text(
+                        turn.text,
+                        fontSize = 16.sp,
+                        lineHeight = (16 * 1.35f).sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = if (pinyin != null) 3.dp else 6.dp),
+                    )
+                }
             }
         }
     }
@@ -628,13 +654,15 @@ internal fun TranscriptPane(state: ConversationController.UiState, textSize: Int
                     turn.romanization?.takeIf { pinyin == null }?.let {
                         Text(it, fontSize = (size * 0.45f).sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Text(
-                        "→ " + (turn.translation ?: if (turn.translationFailed) "(not translated)" else "…"),
-                        fontSize = size.sp,
-                        lineHeight = (size * 1.2f).sp,
-                        fontWeight = if (newest) FontWeight.SemiBold else FontWeight.Normal,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    if (!turn.untranslatable) {
+                        Text(
+                            "→ " + (turn.translation ?: if (turn.translationFailed) "(not translated)" else "…"),
+                            fontSize = size.sp,
+                            lineHeight = (size * 1.2f).sp,
+                            fontWeight = if (newest) FontWeight.SemiBold else FontWeight.Normal,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                     turn.translationRomanization?.let {
                         Text(it, fontSize = (size * 0.45f).sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }

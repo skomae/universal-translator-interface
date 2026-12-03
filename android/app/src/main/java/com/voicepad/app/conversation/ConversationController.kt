@@ -422,6 +422,14 @@ class ConversationController(
                 romanization = "nǐ hǎo, jīn tiān guò de zěn me yàng?",
                 start = 3 * SR, end = 4 * SR,
             ),
+            Turn(
+                id = 5, session = DEMO_SESSION, speaker = SpeakerRef(SpeakerSource.VOICE, 1),
+                // No English pack for Georgian: the transcript stands, with its pronunciation above.
+                language = "ka", text = "გამარჯობა, როგორ ხარ?", target = "en",
+                translation = null, untranslatable = true,
+                romanization = "gamarjoba, rogor khar?",
+                start = 4 * SR, end = 5 * SR,
+            ),
         )
         // Visible, so opening the app doesn't start listening or touch the note store.
         // A smaller size so all four sample turns fit in one photograph.
@@ -998,6 +1006,7 @@ class ConversationController(
             target = if (mode == ConversationMode.UNIVERSAL) UniversalPipeline.TARGET else ConversationLanguages.target(pair, language),
             // Keep showing the previous translation until the new one arrives.
             translation = if (alreadyEnglish) null else old?.translation?.takeIf { old.language == language },
+            untranslatable = !alreadyEnglish && !translator.canTranslate(language),
             romanization = translator.romanize(language, text), start = from, end = now,
         )
         _state.update { it.copy(live = live) }
@@ -1030,16 +1039,27 @@ class ConversationController(
         val turn = _state.value.turns.firstOrNull { it.id == id } ?: return
         val source = turn.text
         val universal = settings.mode == ConversationMode.UNIVERSAL
-        // Universal never translates English: the reader already has it.
-        if (universal && !UniversalPipeline.needsTranslation(turn.language)) {
-            _state.update { st ->
-                st.copy(turns = st.turns.map { t ->
-                    if (t.id == id && t.text == source) {
-                        t.copy(translation = null, pending = false, translationFailed = false)
-                    } else t
-                })
+        // Universal never translates English, and has nothing for languages with no pack:
+        // those keep their transcript and romanisation, without a failure.
+        if (universal) {
+            val english = UniversalPipeline.needsTranslation(turn.language)
+            val available = translator.canTranslate(turn.language)
+            if (!english || !available) {
+                _state.update { st ->
+                    st.copy(turns = st.turns.map { t ->
+                        if (t.id == id && t.text == source) {
+                            t.copy(
+                                translation = null,
+                                pending = false,
+                                translationFailed = false,
+                                untranslatable = english && !available,
+                                romanization = t.romanization ?: translator.romanize(t.language, t.text),
+                            )
+                        } else t
+                    })
+                }
+                return
             }
-            return
         }
         val job = scope.launch {
             val outcome: Result<TurnTranslation> = try {

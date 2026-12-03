@@ -128,9 +128,9 @@ private enum class SetupChoice(
     UNIVERSAL(
         mode = ConversationMode.UNIVERSAL,
         theirLanguage = "zh",
-        engine = EngineChoice.WHISPER_TURBO,
+        engine = EngineChoice.AUTO_ASIAN,
         title = "Western + 中文 → English",
-        subtitle = "One-way subtitles. French, Spanish, Japanese, Chinese and more, all into English.",
+        subtitle = "One-way subtitles. Parakeet for Western languages, SenseVoice for Chinese — all into English.",
     ),
 }
 

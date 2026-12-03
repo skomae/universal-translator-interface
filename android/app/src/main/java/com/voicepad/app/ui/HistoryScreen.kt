@@ -212,6 +212,22 @@ private fun HistoryDetail(note: Note, audio: File?, onBack: () -> Unit) {
 @Composable
 private fun HistoryTurnBlock(turn: HistoryTurn) {
     Column(Modifier.fillMaxWidth()) {
+        // No translation for this language: show the pronunciation, as pinyin is shown for Chinese.
+        if (turn.other == null) {
+            DeviceRomanizer.romanizer.romanize(null, turn.english)
+                ?.takeIf { it.isNotBlank() && it != turn.english }
+                ?.let { guide ->
+                    Text(
+                        guide,
+                        fontSize = 13.sp,
+                        lineHeight = 17.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
+        }
         Text(
             turn.english,
             fontSize = 22.sp,

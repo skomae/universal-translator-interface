@@ -138,6 +138,13 @@ class EnglishTranslator(private val context: Context) {
 
     /** Pinyin or other Latin letters for [text] in [language], or null. */
     fun romanize(language: String, text: String): String? = romanizer.romanize(language, text)
+
+    /** Whether ML Kit has a translation pack for [language] at all (Whisper hears ~40 more it doesn't). */
+    fun canTranslate(language: String?): Boolean {
+        if (language == null) return false
+        val code = if (language == "yue") "zh" else language
+        return TranslateLanguage.fromLanguageTag(code) != null
+    }
 }
 
 private suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { cont ->
