@@ -13,6 +13,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -21,16 +23,18 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import com.voicepad.app.conversation.ConversationController
+import com.voicepad.app.transcription.EngineChoice
 import com.voicepad.app.ui.ConversationScreen
 import com.voicepad.app.ui.CrashGuardDialog
 import com.voicepad.app.ui.CrashReportDialog
+import com.voicepad.app.ui.OnboardingScreen
 import com.voicepad.app.ui.VoicePadTheme
 import com.voicepad.app.ui.isDark
 import kotlinx.coroutines.launch
 
 /**
- * One screen: the conversation. Opening Universal puts the phone straight into
- * listening, translating each utterance both ways.
+ * First run: setup, then the conversation. After that, opening Universal puts
+ * the phone straight into listening, translating each utterance both ways.
  */
 class MainActivity : ComponentActivity() {
     private val app get() = application as VoicePadApplication
@@ -39,15 +43,28 @@ class MainActivity : ComponentActivity() {
     private companion object {
         /** Debug-only extra: `adb shell am start ... --ez demo true` shows sample turns. */
         const val EXTRA_DEMO = "demo"
+        /** Debug-only extra: `--ez setup true` shows first-run setup again, for photographs. */
+        const val EXTRA_SETUP = "setup"
+        /** This fork translates into English: the reader's side is fixed. */
+        const val MY_LANGUAGE = "en"
     }
     private val conversation get() = app.conversation
     private var askedForPermission = false
+    /** Debug builds only: show setup even though it's finished. Cleared when setup is done again. */
+    private var forcedSetup by mutableStateOf(false)
+    /** Start was tapped and the microphone permission asked for: what to do once it's answered. */
+    private var pendingStart: (() -> Unit)? = null
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { _ ->
-        // If the mic was denied, conversation mode says so on screen.
-        if (hasPermission(Manifest.permission.RECORD_AUDIO)) openConversation()
+        val pending = pendingStart
+        pendingStart = null
+        when {
+            // Setup carries on either way: without the mic the conversation screen says so.
+            pending != null -> pending()
+            hasPermission(Manifest.permission.RECORD_AUDIO) -> openConversation()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,6 +72,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         // Debug builds only: `--ez demo true` shows sample turns for photographs.
         if (BuildConfig.DEBUG && intent?.getBooleanExtra(EXTRA_DEMO, false) == true) conversation.injectDemo()
+        // ... and `--ez setup true` shows first-run setup, without resetting it.
+        forcedSetup = BuildConfig.DEBUG && intent?.getBooleanExtra(EXTRA_SETUP, false) == true
         setContent {
             val state by host.state.collectAsStateWithLifecycle()
             // Status/navigation bar icons follow the app's theme, not the phone's:
@@ -70,16 +89,20 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
             }
             VoicePadTheme(state.themeMode) {
-                val conversationState by conversation.state.collectAsStateWithLifecycle()
-                val crashedDuring = conversationState.crashedDuring.firstOrNull()
-                if (crashedDuring != null) {
-                    CrashGuardDialog(crashedDuring, onAnswer = { off ->
-                        conversation.answerCrashPrompt(crashedDuring, off)
-                    })
+                if (!state.onboarded || forcedSetup) {
+                    OnboardingScreen(state.installedEngines, onStart = ::startTranslating)
                 } else {
-                    CrashReportDialog()
+                    val conversationState by conversation.state.collectAsStateWithLifecycle()
+                    val crashedDuring = conversationState.crashedDuring.firstOrNull()
+                    if (crashedDuring != null) {
+                        CrashGuardDialog(crashedDuring, onAnswer = { off ->
+                            conversation.answerCrashPrompt(crashedDuring, off)
+                        })
+                    } else {
+                        CrashReportDialog()
+                    }
+                    ConversationScreen(conversation, host, app.glasses)
                 }
-                ConversationScreen(conversation, host, app.glasses)
             }
         }
         // A foldable reports a hinge (a folding feature) only while unfolded.
@@ -122,6 +145,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Start tapped: the permission answer's callback carries on from there.
+        if (pendingStart != null) return
+        // First run: no model load and no listening until Start is tapped.
+        if (!host.state.value.onboarded || forcedSetup) return
         if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
             host.appBecameActive()
             openConversation()
@@ -129,13 +156,39 @@ class MainActivity : ComponentActivity() {
             // Ask once per launch; the permission dialog itself pauses and
             // resumes the activity.
             askedForPermission = true
-            val wanted = buildList {
-                add(Manifest.permission.RECORD_AUDIO)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-            permissionLauncher.launch(wanted.toTypedArray())
+            permissionLauncher.launch(wantedPermissions())
         }
     }
+
+    /**
+     * Start translating: remember the pair and the model, then go straight into
+     * the conversation, listening. The model loads (or downloads) behind it.
+     */
+    private fun startTranslating(theirLanguage: String, engine: EngineChoice) {
+        val begin = { beginConversation(theirLanguage, engine) }
+        if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
+            begin()
+        } else {
+            // Ask now, and carry on with setup either way: without the mic the
+            // conversation screen explains what's needed.
+            pendingStart = begin
+            askedForPermission = true
+            permissionLauncher.launch(wantedPermissions())
+        }
+    }
+
+    private fun beginConversation(theirLanguage: String, engine: EngineChoice) {
+        host.completeOnboarding(MY_LANGUAGE, theirLanguage, engine)
+        // The controller reads the pair from prefs; this puts its live settings in step.
+        conversation.setLanguages(MY_LANGUAGE, theirLanguage)
+        forcedSetup = false
+        conversation.open()
+    }
+
+    private fun wantedPermissions() = buildList {
+        add(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
+    }.toTypedArray()
 
     /**
      * Straight into conversation mode, listening. [ConversationController.open]

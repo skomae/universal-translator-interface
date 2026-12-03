@@ -59,6 +59,8 @@ class TranslatorHost(
         val inputDevices: List<InputDevice> = emptyList(),
         /** Light, dark, pure black (OLED), or follow the phone. */
         val themeMode: ThemeMode = ThemeMode.SYSTEM,
+        /** False until first-run setup is finished: onboarding stands in for the conversation. */
+        val onboarded: Boolean = false,
     )
 
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -90,6 +92,7 @@ class TranslatorHost(
                 ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
             inputDevices = inputs.devices.value,
             selectedInputKey = prefs.getString("inputDevice", null),
+            onboarded = prefs.getBoolean("onboarded", false),
         )
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -101,6 +104,8 @@ class TranslatorHost(
 
     init {
         scope.launch { inputs.devices.collect { list -> _state.update { it.copy(inputDevices = list) } } }
+        // So the model pickers can say what's already on the phone before anything loads.
+        refreshInstalled()
     }
 
     // region Engine
@@ -166,6 +171,24 @@ class TranslatorHost(
 
     fun refreshInstalled() =
         _state.update { s -> s.copy(installedEngines = EngineChoice.entries.filter(models::isInstalled).toSet()) }
+
+    /**
+     * First-run setup is done: remember the language pair where
+     * [com.voicepad.app.conversation.ConversationController] reads it, keep the
+     * chosen model, and start loading it. Listening itself begins when the
+     * conversation screen opens.
+     */
+    fun completeOnboarding(myLanguage: String, theirLanguage: String, choice: EngineChoice) {
+        context.getSharedPreferences("conversation", Context.MODE_PRIVATE).edit {
+            putString("myLanguage", myLanguage)
+            putString("theirLanguage", theirLanguage)
+        }
+        prefs.edit { putBoolean("onboarded", true) }
+        // Say so before the model load starts, so the screen switches straight away.
+        _state.update { it.copy(onboarded = true) }
+        setEngineChoice(choice)
+        loadEngine()
+    }
 
     /** Called whenever the app comes to the foreground: make sure the model is on its way. */
     fun appBecameActive() {

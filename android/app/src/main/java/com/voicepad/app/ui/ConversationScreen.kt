@@ -144,6 +144,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
     val speechState by conversation.speech.state.collectAsStateWithLifecycle()
     val glassesState by glasses.status.collectAsStateWithLifecycle()
     var showSettings by remember { mutableStateOf(false) }
+    var showModels by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<Side?>(null) }
     val context = LocalContext.current
 
@@ -278,9 +279,19 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
             onSetInput = host::setInput,
             onSetTheme = host::setTheme,
             onPick = { picking = it },
+            onChangeModel = { showModels = true },
             onToggleGlasses = setGlasses,
             onLookForGlasses = lookForGlasses,
             onDismiss = { showSettings = false },
+        )
+    }
+    if (showModels) {
+        SpeechModelSheet(
+            selected = hostState.activeEngine,
+            recommended = EngineChoice.recommendedFor(settings.myLanguage, settings.theirLanguage, hostState.installedEngines),
+            installed = hostState.installedEngines,
+            onSelect = { host.setEngineChoice(it); showModels = false },
+            onDismiss = { showModels = false },
         )
     }
 }
@@ -906,9 +917,15 @@ private fun StatusText(text: String, error: Boolean = false, action: String? = n
 
 /** Every language on-device translation offers, common ones first. */
 @Composable
-private fun LanguagePickerDialog(title: String, selected: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
-    val languages = remember {
-        val all = TranslateLanguage.getAllLanguages().toSet()
+internal fun LanguagePickerDialog(
+    title: String,
+    selected: String,
+    exclude: Set<String> = emptySet(),
+    onPick: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val languages = remember(exclude) {
+        val all = TranslateLanguage.getAllLanguages().toSet() - exclude
         LanguageNames.COMMON.filter { it in all } + all.filterNot { it in LanguageNames.COMMON }.sortedBy(LanguageNames::english)
     }
     AlertDialog(
@@ -947,6 +964,7 @@ private fun ConversationSettingsSheet(
     onSetInput: (String?) -> Unit,
     onSetTheme: (ThemeMode) -> Unit,
     onPick: (Side) -> Unit,
+    onChangeModel: () -> Unit,
     onToggleGlasses: (Boolean) -> Unit,
     onLookForGlasses: () -> Unit,
     onDismiss: () -> Unit,
@@ -1008,11 +1026,23 @@ private fun ConversationSettingsSheet(
             }
             val engine = hostState.activeEngine
             val recommended = EngineChoice.recommendedFor(settings.myLanguage, settings.theirLanguage, hostState.installedEngines)
+            SectionTitle("Speech model")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(engine.displayName)
+                    Text(
+                        "~${engine.sizeMb} MB · " + if (engine in hostState.installedEngines) "on this phone" else "downloads once",
+                        style = MaterialTheme.typography.bodySmall, color = muted,
+                    )
+                }
+                TextButton(onClick = onChangeModel) { Text("Change") }
+            }
             Text(
-                "Speech model: ${engine.displayName}. " +
-                    if (engine.understands(settings.myLanguage) && engine.understands(settings.theirLanguage)) "It understands both languages."
-                    else "Best for these languages: ${recommended.displayName} (${recommended.approximateSize}).",
-                style = MaterialTheme.typography.bodySmall, color = muted,
+                if (engine.understands(settings.myLanguage) && engine.understands(settings.theirLanguage)) "It understands both languages."
+                else "It can't hear ${listOf(settings.myLanguage, settings.theirLanguage).filterNot(engine::understands).joinToString(" or ") { LanguageNames.english(it) }}; " +
+                    "${recommended.shortName} (${recommended.approximateSize}) can.",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (engine.understands(settings.myLanguage) && engine.understands(settings.theirLanguage)) muted else MaterialTheme.colorScheme.error,
             )
 
             SectionTitle("Microphone")
