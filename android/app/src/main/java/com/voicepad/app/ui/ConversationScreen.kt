@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,6 +35,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -50,6 +52,7 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.VerticalSplit
 import androidx.compose.material.icons.filled.ViewColumn
+import androidx.compose.material.icons.automirrored.filled.Subject
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -100,8 +103,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.mlkit.nl.translate.TranslateLanguage
@@ -173,6 +178,8 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
     }
 
     val settings = state.settings
+    // Closing pauses: it never leaves the screen, so there's nothing to hide.
+    val pause: () -> Unit = { if (state.listening) conversation.toggleListening() }
     // Read while drawing, so the microphone level moves the glow without recomposing the text.
     val level = { levels.maxOrNull() ?: 0f }
     val coverActive = state.cover == ConversationController.Cover.ACTIVE
@@ -181,7 +188,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
             state = state,
             hostState = hostState,
             levels = levels,
-            onClose = conversation::toggleListening,
+            onClose = pause,
             onToggle = conversation::toggleListening,
             onPick = { picking = it },
             onSwap = conversation::swapLanguages,
@@ -240,6 +247,10 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
                     }
                     controls()
                 }
+                ConversationLayout.SUBTITLE -> {
+                    SubtitlePane(state, Modifier.weight(1f).fillMaxWidth())
+                    controls()
+                }
                 ConversationLayout.TRANSCRIPT -> {
                     TranscriptPane(state, settings.textSize, Modifier.weight(1f).fillMaxWidth())
                     controls()
@@ -265,6 +276,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
         ConversationSettingsSheet(
             conversation, state, hostState, host.conversationMicChannels(), glassesState,
             onSetInput = host::setInput,
+            onSetTheme = host::setTheme,
             onPick = { picking = it },
             onToggleGlasses = setGlasses,
             onLookForGlasses = lookForGlasses,
@@ -397,6 +409,125 @@ fun CoverStage(conversation: ConversationController) {
         StagePane(
             state.settings.theirLanguage, state, state.settings.textSize, { levels.maxOrNull() ?: 0f },
             Modifier.fillMaxSize().quarterTurns(state.settings.coverRotation).systemBarsPadding(),
+        )
+    }
+}
+
+/**
+ * Subtitles: one full-bleed column, the newest line anchored to the bottom and
+ * older ones stacked above it. Each line is English, big; when it was spoken in
+ * another language, that original follows small and muted underneath. The
+ * speaker is named only where the voice changes, so a run of their turns reads
+ * as one continuous subtitle.
+ */
+@Composable
+internal fun SubtitlePane(state: ConversationController.UiState, modifier: Modifier) {
+    val settings = state.settings
+    val all = state.turns + listOfNotNull(state.live)
+    if (all.isEmpty()) {
+        SubtitleEmptyState(listening = state.listening, modifier = modifier)
+        return
+    }
+    val listState = rememberLazyListState()
+    // Stay on the newest line unless the reader scrolled back.
+    LaunchedEffect(all.size, all.lastOrNull()?.text, all.lastOrNull()?.translation) {
+        if (listState.firstVisibleItemIndex <= 1) listState.animateScrollToItem(0)
+    }
+    LazyColumn(
+        state = listState,
+        // Newest first in the list, laid out from the bottom up.
+        reverseLayout = true,
+        contentPadding = PaddingValues(start = 20.dp, top = 0.dp, end = 20.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+        modifier = modifier,
+    ) {
+        val newestFirst = all.asReversed()
+        itemsIndexed(newestFirst, key = { _, turn -> turn.id }) { index, turn ->
+            // The turn below this one in the feed: the utterance before it.
+            val below = newestFirst.getOrNull(index + 1)
+            val who = subtitleWho(turn, settings)
+            SubtitleTurn(
+                turn = turn,
+                textSize = settings.textSize,
+                label = who.takeIf { below == null || subtitleWho(below, settings) != who },
+            )
+        }
+    }
+}
+
+/** Who is speaking, in the subtitle feed's plain words: never "Speaker 1/2". */
+private fun subtitleWho(turn: Turn, settings: ConversationController.Settings): String = when (turn.language) {
+    settings.myLanguage -> "You"
+    settings.theirLanguage -> "Them"
+    else -> LanguageNames.native(turn.language)
+}
+
+/** Text scale for a subtitle [chars] long: long lines shrink so they still fit the screen. */
+internal fun subtitleTextScale(chars: Int): Float = when {
+    chars > 220 -> 0.72f
+    chars > 140 -> 0.85f
+    else -> 1f
+}
+
+/** One subtitle: an accent bar in the speaker's colour, English large, the original small. */
+@Composable
+private fun SubtitleTurn(turn: Turn, textSize: Int, label: String?) {
+    val accent = if (turn.speaker != null) speakerColor(turn.speaker) else MaterialTheme.colorScheme.primary
+    val english = turn.textIn("en")
+    val big = english ?: turn.text
+    // No English yet (still being translated, or still being spoken): the original stands in.
+    val awaiting = english == null
+    val size = textSize * subtitleTextScale(big.length)
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+        Box(Modifier.width(3.dp).fillMaxHeight().background(accent, RoundedCornerShape(1.5.dp)))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            if (label != null) {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, letterSpacing = 0.08.em),
+                    color = accent,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
+            Text(
+                big,
+                fontSize = size.sp,
+                lineHeight = (size * 1.22f).sp,
+                fontWeight = FontWeight.Medium,
+                fontStyle = if (awaiting) FontStyle.Italic else FontStyle.Normal,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (!awaiting && turn.language != "en") {
+                Text(
+                    turn.text,
+                    fontSize = 16.sp,
+                    lineHeight = (16 * 1.35f).sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+        }
+    }
+}
+
+/** Nothing said yet: what to do, where the subtitles will appear. */
+@Composable
+private fun SubtitleEmptyState(listening: Boolean, modifier: Modifier) {
+    Column(
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier.padding(horizontal = 32.dp),
+    ) {
+        Text(if (listening) "Listening" else "Paused", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            if (listening) "Speak — English appears here." else "Tap the microphone to listen.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
         )
     }
 }
@@ -561,6 +692,7 @@ internal fun ControlStrip(
 }
 
 private fun layoutIcon(layout: ConversationLayout): ImageVector = when (layout) {
+    ConversationLayout.SUBTITLE -> Icons.AutoMirrored.Filled.Subject
     ConversationLayout.FACE_TO_FACE -> Icons.Default.ViewAgenda
     ConversationLayout.FACE_TO_FACE_SIDEWAYS -> Icons.Default.VerticalSplit
     ConversationLayout.SIDE_BY_SIDE -> Icons.Default.ViewColumn
@@ -813,6 +945,7 @@ private fun ConversationSettingsSheet(
     micChannels: Int,
     glasses: GlassesStatus,
     onSetInput: (String?) -> Unit,
+    onSetTheme: (ThemeMode) -> Unit,
     onPick: (Side) -> Unit,
     onToggleGlasses: (Boolean) -> Unit,
     onLookForGlasses: () -> Unit,
@@ -839,12 +972,28 @@ private fun ConversationSettingsSheet(
             }
             Text(
                 when (state.layout) {
+                    ConversationLayout.SUBTITLE -> "English first, the original small underneath."
                     ConversationLayout.FACE_TO_FACE -> "Lay the phone between you: the far half is upside down, in their language."
                     ConversationLayout.FACE_TO_FACE_SIDEWAYS ->
                         "Lay a wide or unfolded screen between you, one at each end: their half is turned round to face them."
                     ConversationLayout.SIDE_BY_SIDE -> "One column per language, for a wide or unfolded screen you both look at."
                     ConversationLayout.TRANSCRIPT -> "Original, pronunciation and translation together, for following along yourself."
                 },
+                style = MaterialTheme.typography.bodySmall, color = muted,
+            )
+
+            SectionTitle("Theme")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ThemeMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = hostState.themeMode == mode,
+                        onClick = { onSetTheme(mode) },
+                        label = { Text(if (mode == ThemeMode.OLED) "Black" else mode.label) },
+                    )
+                }
+            }
+            Text(
+                "System follows the phone; Black is pure #000000, for OLED screens.",
                 style = MaterialTheme.typography.bodySmall, color = muted,
             )
 

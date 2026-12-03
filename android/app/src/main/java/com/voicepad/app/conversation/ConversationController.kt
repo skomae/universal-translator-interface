@@ -7,6 +7,7 @@ import android.media.MediaRecorder
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import com.voicepad.app.BuildConfig
 import com.voicepad.app.CrashGuard
 import com.voicepad.app.TranslatorHost
 import com.voicepad.app.audio.AudioRecorder
@@ -76,7 +77,7 @@ class ConversationController(
         val theirLanguage: String = "zh",
         /** Microphone channels to record; 1 tells voices apart by sound. */
         val channels: Int = 1,
-        val layout: ConversationLayout = ConversationLayout.FACE_TO_FACE,
+        val layout: ConversationLayout = ConversationLayout.SUBTITLE,
         /** Main text size in sp. */
         val textSize: Int = 34,
         /** With one channel, tell speakers apart by voice (downloads a small model). */
@@ -180,6 +181,8 @@ class ConversationController(
         private const val MAX_LIVE = SR * 20
         /** Average dB between the loudest and next channel below which channels count as identical. */
         private const val IDENTICAL_DB = 1.5f
+        /** Session number demo turns are filed under: no recording ever uses it, so they're never saved. */
+        private const val DEMO_SESSION = 0
 
         /** Identifies a turn read out in one language, for the speaker icons. */
         fun speechId(turnId: Long, language: String) = "$turnId:$language"
@@ -220,7 +223,7 @@ class ConversationController(
         theirLanguage = prefs.getString("theirLanguage", null) ?: "zh",
         channels = prefs.getInt("channels", 1),
         layout = prefs.getString("layout", null)?.let { runCatching { ConversationLayout.valueOf(it) }.getOrNull() }
-            ?: ConversationLayout.FACE_TO_FACE,
+            ?: ConversationLayout.SUBTITLE,
         textSize = prefs.getInt("textSize", 34),
         identifyVoices = prefs.getBoolean("identifyVoices", true),
         openOnUnfold = prefs.getBoolean("openOnUnfold", false),
@@ -339,6 +342,51 @@ class ConversationController(
     fun clearTurns() {
         heldTurnId = null
         _state.update { it.copy(turns = emptyList(), live = null, hold = null) }
+    }
+
+    /**
+     * Debug only — launch the activity with `--ez demo true`: fills the screen
+     * with settled turns and one pending one so the subtitle layout can be
+     * photographed without speaking. Nothing here is ever saved: the turns
+     * belong to session [DEMO_SESSION], which no real recording uses, and no
+     * session is started. Release builds refuse it.
+     */
+    fun injectDemo() {
+        if (!BuildConfig.DEBUG) return
+        val demo = listOf(
+            Turn(
+                id = 1, session = DEMO_SESSION, speaker = SpeakerRef(SpeakerSource.VOICE, 1),
+                language = "zh", text = "你好，今天过得怎么样？", target = "en",
+                translation = "Hi — how's your day going?", start = 0, end = SR,
+            ),
+            Turn(
+                id = 2, session = DEMO_SESSION, speaker = SpeakerRef(SpeakerSource.VOICE, 1),
+                language = "zh",
+                text = "我觉得我们六点左右出发比较好，这样就能避开最堵的时候，然后路上找个地方吃晚饭。桥边有一家面馆听说不错，那个时间还早，应该不用排队。",
+                target = "en",
+                translation = "I think we should set off around six so we miss the worst of the traffic, and then " +
+                    "stop somewhere on the way for dinner — there's a noodle place by the bridge that's supposed " +
+                    "to be very good, and it's early enough that we shouldn't have to queue for a table.",
+                start = SR, end = 2 * SR,
+            ),
+            Turn(
+                id = 3, session = DEMO_SESSION, speaker = SpeakerRef(SpeakerSource.VOICE, 0),
+                language = "en", text = "Sounds good — see you at six.", target = "zh",
+                translation = "好，六点见。", start = 2 * SR, end = 3 * SR,
+            ),
+            Turn(
+                id = 4, session = DEMO_SESSION, speaker = SpeakerRef(SpeakerSource.VOICE, 1),
+                language = "zh", text = "那个……我明天可能会晚到一会儿，你们先开始吧。", target = "en",
+                pending = true, start = 3 * SR, end = 4 * SR,
+            ),
+        )
+        // Visible, so opening the app doesn't start listening or touch the note store.
+        _state.update {
+            it.copy(
+                visible = true, listening = false, turns = demo, live = null, hold = null,
+                settings = it.settings.copy(layout = ConversationLayout.SUBTITLE),
+            )
+        }
     }
 
     // endregion

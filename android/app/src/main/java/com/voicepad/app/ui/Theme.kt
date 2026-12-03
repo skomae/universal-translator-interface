@@ -21,8 +21,11 @@ enum class ThemeMode(val label: String) {
 }
 
 @Composable
-fun ThemeMode.isDark(): Boolean = when (this) {
-    ThemeMode.SYSTEM -> isSystemInDarkTheme()
+fun ThemeMode.isDark(): Boolean = isDark(isSystemInDarkTheme())
+
+/** Whether [this] mode is dark, given whether the phone itself is in dark mode. */
+fun ThemeMode.isDark(systemDark: Boolean): Boolean = when (this) {
+    ThemeMode.SYSTEM -> systemDark
     ThemeMode.LIGHT -> false
     ThemeMode.DARK, ThemeMode.OLED -> true
 }

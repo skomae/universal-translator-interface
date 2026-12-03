@@ -10,6 +10,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
@@ -24,6 +25,7 @@ import com.voicepad.app.ui.ConversationScreen
 import com.voicepad.app.ui.CrashGuardDialog
 import com.voicepad.app.ui.CrashReportDialog
 import com.voicepad.app.ui.VoicePadTheme
+import com.voicepad.app.ui.isDark
 import kotlinx.coroutines.launch
 
 /**
@@ -33,6 +35,11 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val app get() = application as VoicePadApplication
     private val host get() = app.host
+
+    private companion object {
+        /** Debug-only extra: `adb shell am start ... --ez demo true` shows sample turns. */
+        const val EXTRA_DEMO = "demo"
+    }
     private val conversation get() = app.conversation
     private var askedForPermission = false
 
@@ -46,14 +53,21 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Debug builds only: `--ez demo true` shows sample turns for photographs.
+        if (BuildConfig.DEBUG && intent?.getBooleanExtra(EXTRA_DEMO, false) == true) conversation.injectDemo()
         setContent {
             val state by host.state.collectAsStateWithLifecycle()
-            // Status/navigation bar icons follow the app's theme, not the phone's.
-            LaunchedEffect(state.themeMode) {
-                enableEdgeToEdge(
-                    statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
-                    navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
-                )
+            // Status/navigation bar icons follow the app's theme, not the phone's:
+            // light icons on dark themes, dark icons on light ones.
+            val systemDark = isSystemInDarkTheme()
+            val dark = state.themeMode.isDark(systemDark)
+            LaunchedEffect(dark) {
+                val bars = if (dark) {
+                    SystemBarStyle.dark(Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
             }
             VoicePadTheme(state.themeMode) {
                 val conversationState by conversation.state.collectAsStateWithLifecycle()

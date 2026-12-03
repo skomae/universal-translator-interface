@@ -195,11 +195,18 @@ class ConversationEngineTest {
 }
 
 class LayoutCycleTest {
+    @Test fun subtitlesIsTheFirstAndDefaultLayout() {
+        assertEquals(ConversationLayout.SUBTITLE, ConversationLayout.entries.first())
+        assertEquals("Subtitles", ConversationLayout.SUBTITLE.label)
+        // A fresh install opens in it: the settings default and the load fallback agree.
+        assertEquals(ConversationLayout.SUBTITLE, ConversationController.Settings().layout)
+    }
+
     @Test fun cyclesThroughEveryLayoutAndWrapsAround() {
-        var layout = ConversationLayout.FACE_TO_FACE
+        var layout = ConversationLayout.entries.first()
         val seen = mutableListOf(layout)
         repeat(ConversationLayout.entries.size - 1) { layout = layout.next(); seen += layout }
         assertEquals(ConversationLayout.entries.toList(), seen)
-        assertEquals(ConversationLayout.FACE_TO_FACE, layout.next())
+        assertEquals(ConversationLayout.SUBTITLE, layout.next())
     }
 }

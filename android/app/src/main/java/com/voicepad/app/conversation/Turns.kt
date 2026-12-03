@@ -4,6 +4,11 @@ import com.voicepad.app.transcription.LanguageTags
 
 /** How the conversation screen is laid out. */
 enum class ConversationLayout(val label: String) {
+    /**
+     * Subtitles: one full-screen column of English, each line's original small
+     * underneath, newest at the bottom. The default: readable at a glance.
+     */
+    SUBTITLE("Subtitles"),
     /** Two halves, the far one upside down: for a phone lying between two people. */
     FACE_TO_FACE("Across, top / bottom"),
     /**
