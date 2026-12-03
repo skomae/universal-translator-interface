@@ -961,39 +961,85 @@ class ConversationController(
         val speaker = channelSpeaker ?: voiceSpeaker(audio, language, pair)
 
         // A different writing system is certain, and it says the clip before this one may
-        // have been cut on the wrong side of the switch: those first words were heard as
-        // the old language. Re-cut the two together and listen again, now that the
-        // language of the second half is known.
+        // have been cut on the wrong side of the switch: its last words were the beginning
+        // of this phrase, heard as the old language. Join the two, cut at the quietest
+        // moment near where the switch should be, and listen to each half in its language.
+        // The cut does not have to be exact — a word on the wrong side still translates.
+        var turnText = text
+        var turnStart = span.start
+        var wasSplit = false
         if (mode == ConversationMode.UNIVERSAL && previous != null && previous.session == s.number &&
             previous.language != language && previous.id !in spokenTurns && !previous.held &&
-            ConversationDetect.byScript(text) == language &&
+            ConversationDetect.byScript(turnText) == language &&
             span.start - previous.end in 0..(SR * 5 / 2) &&
-            previous.text.length <= 24
+            previous.text.length <= 40
         ) {
-            val unionAudio = recorder.channelSamples(channel, maxOf(0, previous.start - PAD), span.end + PAD)
-            val union = runCatching { host.transcribeForConversation(unionAudio, language) }.getOrNull()
-            val unionText = union?.text?.trim().orEmpty()
-            if (unionText.isNotEmpty() && ConversationDetect.byScript(unionText) == language) {
-                // One phrase spoken across the switch: the old turn becomes it, whole.
-                val merged = previous.copy(
-                    language = language,
-                    text = unionText,
-                    target = UniversalPipeline.TARGET,
+            val unionStart = maxOf(0, previous.start - PAD)
+            val unionAudio = recorder.channelSamples(channel, unionStart, span.end + PAD)
+            val unionSeconds = unionAudio.size / SR.toFloat()
+            // A couple of words of the new language, at the speed of this clip.
+            val rate = (span.end - span.start) / SR.toFloat() / LanguageCut.syllables(turnText)
+            val absorbed = (rate * 4).coerceIn(0.3f, 1.4f)
+            val estimate = ((previous.end - unionStart) / SR.toFloat() - absorbed) / unionSeconds
+            val split = LanguageCut.find(unionAudio, estimate)
+            val halves = split?.let {
+                runCatching {
+                    host.transcribeForConversation(unionAudio.copyOfRange(0, it.index), previous.language) to
+                        host.transcribeForConversation(unionAudio.copyOfRange(it.index, unionAudio.size), language)
+                }.getOrNull()
+            }
+            val leftText = halves?.first?.text?.trim().orEmpty()
+            val rightText = halves?.second?.text?.trim().orEmpty()
+            val leftFits = leftText.isNotEmpty() &&
+                ConversationDetect.byScript(leftText).let { it == null || it == previous.language }
+            val rightFits = rightText.isNotEmpty() &&
+                ConversationDetect.byScript(rightText).let { it == null || it == language }
+            if (split != null && leftFits && rightFits) {
+                // Two turns, each half in its own language.
+                val left = previous.copy(
+                    text = leftText,
+                    end = unionStart + split.index,
+                    romanization = translator.romanize(previous.language, leftText),
                     translation = null,
                     translationFailed = false,
                     untranslatable = false,
-                    romanization = translator.romanize(language, unionText),
                     pending = true,
                     held = false,
-                    end = span.end,
                 )
-                if (heldTurnId == merged.id) heldTurnId = null
+                if (heldTurnId == left.id) heldTurnId = null
                 _state.update { st ->
-                    st.copy(turns = st.turns.map { if (it.id == merged.id) merged else it }, live = null, hold = null)
+                    st.copy(turns = st.turns.map { if (it.id == left.id) left else it }, live = null)
                 }
-                translate(merged.id)
-                store.update(s.noteId) { it.copy(partialText = transcriptOf(s.number)) }
-                return
+                translate(left.id)
+                turnText = rightText
+                turnStart = unionStart + split.index
+                wasSplit = true
+            } else {
+                // No usable gap: treat the whole stretch as one phrase in the new language.
+                val union = runCatching { host.transcribeForConversation(unionAudio, language) }.getOrNull()
+                val unionText = union?.text?.trim().orEmpty()
+                if (unionText.isNotEmpty() && ConversationDetect.byScript(unionText) == language) {
+                    // One phrase spoken across the switch: the old turn becomes it, whole.
+                    val merged = previous.copy(
+                        language = language,
+                        text = unionText,
+                        target = UniversalPipeline.TARGET,
+                        translation = null,
+                        translationFailed = false,
+                        untranslatable = false,
+                        romanization = translator.romanize(language, unionText),
+                        pending = true,
+                        held = false,
+                        end = span.end,
+                    )
+                    if (heldTurnId == merged.id) heldTurnId = null
+                    _state.update { st ->
+                        st.copy(turns = st.turns.map { if (it.id == merged.id) merged else it }, live = null, hold = null)
+                    }
+                    translate(merged.id)
+                    store.update(s.noteId) { it.copy(partialText = transcriptOf(s.number)) }
+                    return
+                }
             }
         }
 
@@ -1001,19 +1047,20 @@ class ConversationController(
         // A turn held open for a thinking pause can be picked up again for as long as it's held.
         val maxGap = if (previous?.held == true) maxOf(window.toDouble(), Turns.MAX_GAP_SECONDS) else Turns.MAX_GAP_SECONDS
         val joinedTurn = if (
-            Turns.continues(previous, s.number, speaker, language, span.start, SR, maxGap) && previous === _state.value.turns.lastOrNull() &&
+            !wasSplit &&
+            Turns.continues(previous, s.number, speaker, language, turnStart, SR, maxGap) && previous === _state.value.turns.lastOrNull() &&
             previous?.id !in spokenTurns // already read aloud: what follows is read as its own turn
         ) {
-            val joined = Turns.join(previous!!.text, text)
+            val joined = Turns.join(previous!!.text, turnText)
             previous.copy(text = joined, end = span.end, romanization = translator.romanize(language, joined), pending = true)
         } else {
             Turn(
-                id = nextTurnId++, session = s.number, speaker = speaker, language = language, text = text,
+                id = nextTurnId++, session = s.number, speaker = speaker, language = language, text = turnText,
                 target = if (mode == ConversationMode.UNIVERSAL) UniversalPipeline.TARGET else ConversationLanguages.target(pair, language),
                 // Until the real translation lands, the preview's is better than nothing.
                 translation = _state.value.live?.takeIf { it.language == language }?.translation,
                 pending = true,
-                romanization = translator.romanize(language, text), start = span.start, end = span.end,
+                romanization = translator.romanize(language, turnText), start = turnStart, end = span.end,
             )
         }
         // Sounds unfinished: hold it open rather than translate a fragment.
