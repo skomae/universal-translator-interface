@@ -1190,8 +1190,7 @@ private fun ConversationSettingsSheet(
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
             Text(
                 "Listening carries on with the app in the background or the phone locked: a Conversation " +
-                    "notification stays in the status bar, with Pause and Leave. Leaving conversation mode stops it. " +
-                    "Every conversation is also kept in history, with its audio and the transcript with translations.",
+                    "notification stays in the status bar, with Pause and Leave. Leaving conversation mode stops it.",
                 style = MaterialTheme.typography.bodySmall, color = muted,
             )
             TextButton(onClick = { conversation.clearTurns(); onDismiss() }) { Text("Clear the screen") }
