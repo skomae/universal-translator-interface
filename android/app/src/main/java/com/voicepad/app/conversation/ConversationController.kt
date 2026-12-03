@@ -451,6 +451,14 @@ class ConversationController(
                 romanization = "gamarjoba, rogor khar?",
                 start = 4 * SR, end = 5 * SR,
             ),
+            Turn(
+                id = 6, session = DEMO_SESSION, speaker = SpeakerRef(SpeakerSource.VOICE, 0),
+                // English spoken, Chinese translated: the pinyin belongs over those characters.
+                language = "en", text = "The train leaves at six.", target = "zh",
+                translation = "火车六点出发。",
+                translationRomanization = "huǒ chē liù diǎn chū fā.",
+                start = 5 * SR, end = 6 * SR,
+            ),
         )
         // Visible, so opening the app doesn't start listening or touch the note store.
         // A smaller size so all four sample turns fit in one photograph.

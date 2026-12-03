@@ -23,6 +23,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import com.voicepad.app.conversation.ConversationController
+import com.voicepad.app.conversation.ConversationLayout
 import com.voicepad.app.conversation.ConversationMode
 import com.voicepad.app.transcription.EngineChoice
 import com.voicepad.app.ui.ConversationScreen
@@ -52,6 +53,8 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_ENGINE = "engine"
         /** Debug-only extra: `--es switchtest <dir>` replays WAV pairs through the re-cut. */
         const val EXTRA_SWITCH_DIR = "switchtest"
+        /** Debug-only extra: `--es layout transcript` starts in the transcript layout. */
+        const val EXTRA_LAYOUT = "layout"
         /** This fork translates into English: the reader's side is fixed. */
         const val MY_LANGUAGE = "en"
     }
@@ -91,6 +94,13 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.DEBUG && intent?.hasExtra(EXTRA_AUDIO_DIR) == true) {
             val name = intent?.getStringExtra(EXTRA_AUDIO_DIR).orEmpty()
             getExternalFilesDir(null)?.let { root -> conversation.runAudioTests(java.io.File(root, name)) }
+        }
+        // ... and `--es layout transcript` shows the other conversation layout, for photographs.
+        if (BuildConfig.DEBUG) {
+            intent?.getStringExtra(EXTRA_LAYOUT)?.let { name ->
+                ConversationLayout.entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
+                    ?.let(conversation::setLayout)
+            }
         }
         // ... and `--es switchtest swtests` replays pairs of clips through the re-cut.
         if (BuildConfig.DEBUG && intent?.hasExtra(EXTRA_SWITCH_DIR) == true) {

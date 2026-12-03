@@ -592,6 +592,31 @@ private fun SubtitleTurn(turn: Turn, textSize: Int, label: String?) {
                             modifier = Modifier.padding(top = if (pinyin != null) 3.dp else 6.dp),
                         )
                     }
+                } else if (!awaiting && turn.target == "zh" && turn.translation != null) {
+                    // The other person reads Chinese: their side is shown too, with pinyin over
+                    // each character, even though the turn itself was spoken in English.
+                    val translated = turn.translation
+                    val roman = turn.translationRomanization
+                        ?: translated?.let { DeviceRomanizer.mandarinPinyin(it, "zh") }
+                    val ruby = if (translated != null && roman != null) {
+                        PinyinRuby.rows(translated, roman) { DeviceRomanizer.usualReading(it) }
+                            .takeIf(PinyinRuby::usable)
+                    } else null
+                    if (ruby != null) {
+                        RubyPinyin(ruby)
+                    } else {
+                        translated?.let {
+                            Text(
+                                it,
+                                fontSize = 16.sp,
+                                lineHeight = (16 * 1.35f).sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -603,7 +628,12 @@ private fun SubtitleTurn(turn: Turn, textSize: Int, label: String?) {
  * Columns without a syllable keep the same height, so the characters stay level.
  */
 @Composable
-private fun RubyPinyin(pieces: List<PinyinRuby.Piece>, size: Int = 16) {
+private fun RubyPinyin(
+    pieces: List<PinyinRuby.Piece>,
+    size: Int = 16,
+    charColor: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+    pinyinColor: Color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+) {
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -615,14 +645,14 @@ private fun RubyPinyin(pieces: List<PinyinRuby.Piece>, size: Int = 16) {
                     piece.pinyin ?: "",
                     fontSize = (size * 0.6f).sp,
                     lineHeight = (size * 0.68f).sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    color = pinyinColor,
                     maxLines = 1,
                 )
                 Text(
                     piece.text,
                     fontSize = size.sp,
                     lineHeight = (size * 1.1f).sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    color = charColor,
                 )
             }
         }
@@ -716,16 +746,48 @@ internal fun TranscriptPane(state: ConversationController.UiState, textSize: Int
                         Text(it, fontSize = (size * 0.45f).sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (!turn.untranslatable) {
-                        Text(
-                            "→ " + (turn.translation ?: if (turn.translationFailed) "(not translated)" else "…"),
-                            fontSize = size.sp,
-                            lineHeight = (size * 1.2f).sp,
-                            fontWeight = if (newest) FontWeight.SemiBold else FontWeight.Normal,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                        val translation = turn.translation
+                        // Pinyin over the translation too, when the translation is Chinese:
+                        // the reader may be learning it as much as reading it.
+                        val roman = turn.translationRomanization
+                            ?: translation?.takeIf { turn.target == "zh" }
+                                ?.let { DeviceRomanizer.mandarinPinyin(it, turn.target) }
+                        val ruby = if (translation != null && roman != null) {
+                            PinyinRuby.rows(translation, roman) { DeviceRomanizer.usualReading(it) }
+                                .takeIf(PinyinRuby::usable)
+                        } else null
+                        if (ruby != null) {
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Text(
+                                    "→",
+                                    fontSize = size.sp,
+                                    fontWeight = if (newest) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(bottom = (size * 0.2f).dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                RubyPinyin(
+                                    ruby,
+                                    size = size,
+                                    charColor = MaterialTheme.colorScheme.primary,
+                                    pinyinColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                                )
+                            }
+                        } else {
+                            Text(
+                                "→ " + (translation ?: if (turn.translationFailed) "(not translated)" else "…"),
+                                fontSize = size.sp,
+                                lineHeight = (size * 1.2f).sp,
+                                fontWeight = if (newest) FontWeight.SemiBold else FontWeight.Normal,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
-                    turn.translationRomanization?.let {
-                        Text(it, fontSize = (size * 0.45f).sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    turn.translationRomanization?.takeIf { it.isNotBlank() }?.let {
+                        // Already drawn above the characters when the translation is Chinese.
+                        if (!(turn.target == "zh" && turn.translation != null)) {
+                            Text(it, fontSize = (size * 0.45f).sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }
