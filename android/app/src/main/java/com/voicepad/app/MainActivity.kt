@@ -46,6 +46,10 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_DEMO = "demo"
         /** Debug-only extra: `--ez setup true` shows first-run setup again, for photographs. */
         const val EXTRA_SETUP = "setup"
+        /** Debug-only extra: `--es audiodir langtest` transcribes every WAV there, for testing. */
+        const val EXTRA_AUDIO_DIR = "audiodir"
+        /** Debug-only extra: `--es engine WHISPER_TURBO` forces the speech model, for testing. */
+        const val EXTRA_ENGINE = "engine"
         /** This fork translates into English: the reader's side is fixed. */
         const val MY_LANGUAGE = "en"
     }
@@ -75,6 +79,17 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.DEBUG && intent?.getBooleanExtra(EXTRA_DEMO, false) == true) conversation.injectDemo()
         // ... and `--ez setup true` shows first-run setup, without resetting it.
         forcedSetup = BuildConfig.DEBUG && intent?.getBooleanExtra(EXTRA_SETUP, false) == true
+        // ... and `--es engine WHISPER_TURBO` forces a model, for testing known audio.
+        if (BuildConfig.DEBUG) {
+            intent?.getStringExtra(EXTRA_ENGINE)?.let { name ->
+                EngineChoice.entries.firstOrNull { it.name == name }?.let(host::setEngineChoice)
+            }
+        }
+        // ... and `--es audiodir langtest` runs the engine over known recordings.
+        if (BuildConfig.DEBUG && intent?.hasExtra(EXTRA_AUDIO_DIR) == true) {
+            val name = intent?.getStringExtra(EXTRA_AUDIO_DIR).orEmpty()
+            getExternalFilesDir(null)?.let { root -> conversation.runAudioTests(java.io.File(root, name)) }
+        }
         setContent {
             val state by host.state.collectAsStateWithLifecycle()
             // Status/navigation bar icons follow the app's theme, not the phone's:

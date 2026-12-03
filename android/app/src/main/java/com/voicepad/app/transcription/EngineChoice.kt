@@ -81,6 +81,9 @@ enum class EngineChoice(
     val downloadUrl: String
         get() = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$archive.tar.bz2"
 
+    /** Hears languages from all over, not only one region: the multilingual Whispers. */
+    val hearsTheWorld: Boolean get() = this == WHISPER_SMALL || this == WHISPER_TURBO
+
     /** Whether this model understands speech in [language] (a code like "zh"). */
     fun understands(language: String): Boolean = when (this) {
         PARAKEET_V3 -> language in PARAKEET_V3_LANGUAGES

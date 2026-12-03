@@ -23,10 +23,12 @@ import com.voicepad.app.glasses.GlassesScope
 import com.voicepad.app.transcription.ChunkPlanner.Span
 import com.voicepad.app.transcription.EnglishTranslator
 import com.voicepad.app.transcription.LanguageTags
+import com.voicepad.app.transcription.EngineChoice
 import com.voicepad.app.transcription.SpeechDetector
 import com.voicepad.app.speech.SpeechOutput
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import com.voicepad.app.audio.WavFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -307,8 +309,23 @@ class ConversationController(
     fun chooseUniversal() {
         if (settings.mode == ConversationMode.UNIVERSAL) return
         changeSettings { it.copy(mode = ConversationMode.UNIVERSAL) }
+        ensureEngineFitsMode()
         clearTurns()
         if (_state.value.visible) prepareTranslation()
+    }
+
+    /**
+     * Universal hears the world; the paired engines (SenseVoice, Parakeet) only hear
+     * their own corner of it. If a world model is already on the phone, use it rather
+     * than silently transcribing Bulgarian as Russian.
+     */
+    private fun ensureEngineFitsMode() {
+        if (settings.mode != ConversationMode.UNIVERSAL) return
+        val s = host.state.value
+        if (s.activeEngine.hearsTheWorld) return
+        val target = listOf(EngineChoice.WHISPER_TURBO, EngineChoice.WHISPER_SMALL)
+            .firstOrNull { it in s.installedEngines } ?: return
+        host.setEngineChoice(target)
     }
 
     /** Records [channels] mic channels from now on (restarts listening if it's on). */
@@ -439,6 +456,56 @@ class ConversationController(
 
     // endregion
 
+    // region Audio tests
+
+    /**
+     * Debug only — `adb shell am start ... --es audiodir langtest` transcribes every
+     * WAV in that folder under the app's external files dir and logs the result, so
+     * known recordings can be checked without a microphone in the room.
+     */
+    fun runAudioTests(dir: File) {
+        if (!BuildConfig.DEBUG) return
+        scope.launch {
+            val files = dir.listFiles { f -> f.isFile && f.extension.equals("wav", true) }
+                ?.sortedBy { it.name }.orEmpty()
+            android.util.Log.i("TESTAUDIO", "engine=${host.state.value.activeEngine} files=${files.size}")
+            var waited = 0
+            while (!host.isEngineReady && waited < 120_000) {
+                delay(500)
+                waited += 500
+            }
+            android.util.Log.i("TESTAUDIO", "ready=${host.isEngineReady} engine=${host.state.value.activeEngine}")
+            for (f in files) {
+                val samples = WavFile.read(f)
+                if (samples.isEmpty()) {
+                    android.util.Log.i("TESTAUDIO", "${f.name}|EMPTY")
+                    continue
+                }
+                val transcript = runCatching { host.transcribeForConversation(samples) }.getOrNull()
+                if (transcript == null) {
+                    android.util.Log.i("TESTAUDIO", "${f.name}|ERROR")
+                    continue
+                }
+                val text = transcript.text.trim()
+                val language = ConversationDetect.language(
+                    transcript.language, translator.languageCandidates(text), text, settings.theirLanguage,
+                )
+                val roman = translator.romanize(language, text)
+                android.util.Log.i(
+                    "TESTAUDIO",
+                    "${f.name}|model=${transcript.language}|lang=$language|${text.replace('\n', ' ')}|roman=$roman",
+                )
+                if (language != "en" && text.isNotEmpty()) {
+                    val translated = runCatching { translator.translate(text, language) }.getOrNull()
+                    android.util.Log.i("TESTAUDIO", "${f.name}|EN|${translated?.english ?: "NO_PACK"}")
+                }
+            }
+            android.util.Log.i("TESTAUDIO", "DONE")
+        }
+    }
+
+    // endregion
+
     // region Opening, closing, folding
 
     private var openedByUnfold = false
@@ -452,6 +519,7 @@ class ConversationController(
         // Speakers are numbered afresh for each conversation (pausing keeps them).
         voices.reset()
         lastVoiceFor.clear()
+        ensureEngineFitsMode()
         host.enterConversation()
         _state.update { it.copy(visible = true) }
         prepareTranslation()

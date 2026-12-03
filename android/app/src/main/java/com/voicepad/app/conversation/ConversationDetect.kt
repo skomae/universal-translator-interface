@@ -51,24 +51,18 @@ object ConversationDetect {
         var han = false
         var kana = false
         var hangul = false
-        var cyrillic = false
         var greek = false
-        var arabic = false
         var hebrew = false
         var thai = false
-        var devanagari = false
         for (ch in text) {
             if (!ch.isLetter()) continue
             when (Character.UnicodeScript.of(ch.code)) {
                 Character.UnicodeScript.HAN -> han = true
                 Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA -> kana = true
                 Character.UnicodeScript.HANGUL -> hangul = true
-                Character.UnicodeScript.CYRILLIC -> cyrillic = true
                 Character.UnicodeScript.GREEK -> greek = true
-                Character.UnicodeScript.ARABIC -> arabic = true
                 Character.UnicodeScript.HEBREW -> hebrew = true
                 Character.UnicodeScript.THAI -> thai = true
-                Character.UnicodeScript.DEVANAGARI -> devanagari = true
                 else -> {}
             }
         }
@@ -78,12 +72,11 @@ object ConversationDetect {
             hangul -> "ko"
             // Chinese characters without kana are Chinese (text detectors often say Japanese).
             han -> "zh"
-            cyrillic -> "ru"
+            // Cyrillic, Arabic and Devanagari are shared by many languages (Bulgarian is not
+            // Russian; Persian is not Arabic): the model's own tag is better than a guess here.
             greek -> "el"
-            arabic -> "ar"
             hebrew -> "he"
             thai -> "th"
-            devanagari -> "hi"
             else -> null
         }
     }
