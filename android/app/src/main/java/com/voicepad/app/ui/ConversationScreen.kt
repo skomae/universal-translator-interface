@@ -44,9 +44,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -67,6 +69,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -264,9 +267,15 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
         LanguagePickerDialog(
             title = if (side == Side.MINE) "You speak" else "They speak",
             selected = if (side == Side.MINE) settings.myLanguage else settings.theirLanguage,
+            exclude = setOf(if (side == Side.MINE) settings.theirLanguage else settings.myLanguage),
+            universalSelected = settings.mode == ConversationMode.UNIVERSAL,
+            onPickUniversal = {
+                conversation.chooseUniversal()
+                picking = null
+            },
             onPick = { code ->
-                if (side == Side.MINE) conversation.setLanguages(code, settings.theirLanguage)
-                else conversation.setLanguages(settings.myLanguage, code)
+                if (side == Side.MINE) conversation.chooseLanguage(code, settings.theirLanguage)
+                else conversation.chooseLanguage(settings.myLanguage, code)
                 picking = null
             },
             onDismiss = { picking = null },
@@ -661,12 +670,16 @@ internal fun ControlStrip(
         Column(Modifier.padding(vertical = 6.dp)) {
             StatusLines(state, hostState, onDismissMessage, onRetryModels, onUseEngine, glasses, onLookForGlasses)
             val languages = @Composable { modifier: Modifier ->
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier, horizontalArrangement = Arrangement.Center) {
-                    LanguageButton(settings.myLanguage) { onPick(Side.MINE) }
-                    IconButton(onClick = onSwap, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Default.SwapHoriz, contentDescription = "Swap languages")
+                if (settings.mode == ConversationMode.UNIVERSAL) {
+                    UniversalLanguageButton(modifier) { onPick(Side.THEIRS) }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier, horizontalArrangement = Arrangement.Center) {
+                        LanguageButton(settings.myLanguage) { onPick(Side.MINE) }
+                        IconButton(onClick = onSwap, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Default.SwapHoriz, contentDescription = "Swap languages")
+                        }
+                        LanguageButton(settings.theirLanguage) { onPick(Side.THEIRS) }
                     }
-                    LanguageButton(settings.theirLanguage) { onPick(Side.THEIRS) }
                 }
             }
             // On a phone-width screen the languages get a row of their own above the buttons.
@@ -723,6 +736,27 @@ internal fun ControlStrip(
             }
             }
         }
+    }
+}
+
+@Composable
+private fun UniversalLanguageButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(18.dp))
+        Text(
+            "All ${TranslateLanguage.getAllLanguages().size} languages → English",
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 6.dp),
+        )
     }
 }
 
@@ -847,7 +881,15 @@ private fun StatusLines(
         state.message?.let { add { StatusText(it, error = true, action = "OK", onAction = onDismissMessage) } }
         when (val s = hostState.engineStatus) {
             is EngineStatus.Loading -> add {
-                StatusText(if (s.downloading) "Downloading speech model… ${(s.progress * 100).toInt()}%" else "Loading speech model…")
+                if (s.downloading) {
+                    DownloadNotice(
+                        title = "Can't translate yet — speech model downloading",
+                        progress = s.progress,
+                        language = LanguageNames.english(settings.theirLanguage),
+                    )
+                } else {
+                    StatusText("Loading speech model…")
+                }
             }
             is EngineStatus.Failed -> add { StatusText("Speech model failed: ${s.message}", error = true, action = "Retry", onAction = onRetry) }
             else -> {}
@@ -867,7 +909,13 @@ private fun StatusLines(
             }
         }
         when (val t = state.translation) {
-            is Readiness.Preparing -> add { StatusText("Getting translation packs (about 30 MB per language, once)…") }
+            is Readiness.Preparing -> add {
+                DownloadNotice(
+                    title = "Can't translate yet — translation pack downloading",
+                    progress = t.progress,
+                    language = LanguageNames.english(settings.theirLanguage),
+                )
+            }
             is Readiness.Failed -> add { StatusText("Translation unavailable: ${t.message}", error = true, action = "Retry", onAction = onRetry) }
             else -> {}
         }
@@ -919,6 +967,41 @@ private fun StatusLines(
 }
 
 @Composable
+private fun DownloadNotice(title: String, progress: Double?, language: String) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                Text(
+                    title + if (progress != null) " — ${(progress * 100).toInt()}%" else "",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f).padding(start = 8.dp),
+                )
+            }
+            if (progress != null) {
+                LinearProgressIndicator(
+                    progress = { progress.toFloat() },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+            } else {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            }
+            Text(
+                "Translation starts automatically the moment it finishes. " +
+                    "One-time download — after this, $language never needs Wi-Fi or internet again.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun StatusText(text: String, error: Boolean = false, action: String? = null, onAction: () -> Unit = {}) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Text(
@@ -937,6 +1020,8 @@ internal fun LanguagePickerDialog(
     title: String,
     selected: String,
     exclude: Set<String> = emptySet(),
+    universalSelected: Boolean = false,
+    onPickUniversal: (() -> Unit)? = null,
     onPick: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -949,6 +1034,33 @@ internal fun LanguagePickerDialog(
         title = { Text(title) },
         text = {
             LazyColumn(Modifier.height(420.dp)) {
+                if (onPickUniversal != null) {
+                    item(key = "universal") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onPickUniversal?.invoke() }
+                                .background(if (universalSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                Text(
+                                    "All ${TranslateLanguage.getAllLanguages().size} languages",
+                                    fontWeight = if (universalSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                                Text(
+                                    "Anything you hear, into English",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                    }
+                }
                 items(languages, key = { it }) { code ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -995,32 +1107,6 @@ private fun ConversationSettingsSheet(
             HistoryRowInSettings(onOpenHistory)
             HorizontalDivider()
 
-            SectionTitle("Mode")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ConversationMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = settings.mode == mode,
-                        onClick = { conversation.setMode(mode) },
-                        label = { Text(mode.label) },
-                    )
-                }
-            }
-            Text(settings.mode.description, style = MaterialTheme.typography.bodySmall, color = muted)
-            if (settings.mode == ConversationMode.UNIVERSAL) {
-                val engine = hostState.activeEngine
-                if (engine !in MULTILINGUAL_ENGINES) {
-                    Text(
-                        "${engine.shortName} only hears ${engine.languages}. Universal needs a multilingual model.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                    TextButton(onClick = { onUseEngine(EngineChoice.WHISPER_TURBO) }) {
-                        Text("Use Whisper turbo (560 MB)")
-                    }
-                }
-            }
-
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
                 Text("Text size", Modifier.weight(1f))
                 IconButton(onClick = { conversation.setTextSize(settings.textSize - 4) }) { Icon(Icons.Default.Remove, "Smaller") }
@@ -1062,13 +1148,24 @@ private fun ConversationSettingsSheet(
             )
 
             SectionTitle("Languages")
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("You speak", Modifier.weight(1f))
-                OutlinedButton(onClick = { onPick(Side.MINE) }) { Text(LanguageNames.english(settings.myLanguage)) }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("They speak", Modifier.weight(1f))
-                OutlinedButton(onClick = { onPick(Side.THEIRS) }) { Text(LanguageNames.english(settings.theirLanguage)) }
+            if (settings.mode == ConversationMode.UNIVERSAL) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                        Text("All ${TranslateLanguage.getAllLanguages().size} languages")
+                        Text("Anything you hear, into English", style = MaterialTheme.typography.bodySmall, color = muted)
+                    }
+                    TextButton(onClick = { onPick(Side.THEIRS) }) { Text("Change") }
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("You speak", Modifier.weight(1f))
+                    OutlinedButton(onClick = { onPick(Side.MINE) }) { Text(LanguageNames.english(settings.myLanguage)) }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("They speak", Modifier.weight(1f))
+                    OutlinedButton(onClick = { onPick(Side.THEIRS) }) { Text(LanguageNames.english(settings.theirLanguage)) }
+                }
             }
             val engine = hostState.activeEngine
             val recommended = if (settings.mode == ConversationMode.UNIVERSAL) {
@@ -1094,6 +1191,11 @@ private fun ConversationSettingsSheet(
                     style = MaterialTheme.typography.bodySmall,
                     color = if (engine in MULTILINGUAL_ENGINES) muted else MaterialTheme.colorScheme.error,
                 )
+                if (engine !in MULTILINGUAL_ENGINES) {
+                    TextButton(onClick = { onUseEngine(EngineChoice.WHISPER_TURBO) }) {
+                        Text("Use ${recommended.shortName} (${recommended.sizeMb} MB)")
+                    }
+                }
             } else {
                 Text(
                     if (engine.understands(settings.myLanguage) && engine.understands(settings.theirLanguage)) "It understands both languages."

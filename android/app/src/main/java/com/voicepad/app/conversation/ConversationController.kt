@@ -295,6 +295,26 @@ class ConversationController(
 
     fun swapLanguages() = setLanguages(settings.theirLanguage, settings.myLanguage)
 
+    /**
+     * A language was picked by hand: the pair is back in charge, in both
+     * directions. Universal is chosen from the same list and turns that off.
+     */
+    fun chooseLanguage(mine: String, theirs: String) {
+        if (mine == theirs) return
+        if (settings.mode == ConversationMode.PAIRED && mine == settings.myLanguage && theirs == settings.theirLanguage) return
+        changeSettings { it.copy(myLanguage = mine, theirLanguage = theirs, mode = ConversationMode.PAIRED) }
+        clearTurns()
+        if (_state.value.visible) prepareTranslation()
+    }
+
+    /** 'All languages → English': the universal rule, selected from a language picker. */
+    fun chooseUniversal() {
+        if (settings.mode == ConversationMode.UNIVERSAL) return
+        changeSettings { it.copy(mode = ConversationMode.UNIVERSAL) }
+        clearTurns()
+        if (_state.value.visible) prepareTranslation()
+    }
+
     /** Records [channels] mic channels from now on (restarts listening if it's on). */
     fun setChannels(channels: Int) {
         if (channels == settings.channels) return
