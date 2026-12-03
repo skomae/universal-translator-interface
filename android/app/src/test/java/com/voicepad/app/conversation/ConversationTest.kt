@@ -246,9 +246,10 @@ class ConversationDetectTest {
         assertEquals("de", ConversationDetect.language(null, none, "ok", "de"))
     }
 
-    @Test fun hangulIsKoreanAndCyrillicIsRussian() {
+    @Test fun hangulIsKoreanAndCyrillicIsLeftToTheModel() {
         assertEquals("ko", ConversationDetect.byScript("안녕하세요"))
-        assertEquals("ru", ConversationDetect.byScript("Привет"))
+        // Cyrillic is shared by Bulgarian, Russian, Ukrainian and Serbian: no guessing.
+        assertNull(ConversationDetect.byScript("Привет"))
     }
 }
 
