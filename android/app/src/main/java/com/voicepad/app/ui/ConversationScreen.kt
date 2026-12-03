@@ -269,6 +269,12 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
             selected = if (side == Side.MINE) settings.myLanguage else settings.theirLanguage,
             exclude = setOf(if (side == Side.MINE) settings.theirLanguage else settings.myLanguage),
             universalSelected = settings.mode == ConversationMode.UNIVERSAL,
+            pairSelected = settings.mode == ConversationMode.PAIRED &&
+                settings.myLanguage == "en" && settings.theirLanguage == "zh",
+            onPickPair = {
+                conversation.chooseChinesePair()
+                picking = null
+            },
             onPickUniversal = {
                 conversation.chooseUniversal()
                 picking = null
@@ -1049,7 +1055,9 @@ internal fun LanguagePickerDialog(
     selected: String,
     exclude: Set<String> = emptySet(),
     universalSelected: Boolean = false,
+    pairSelected: Boolean = false,
     onPickUniversal: (() -> Unit)? = null,
+    onPickPair: (() -> Unit)? = null,
     onPick: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1062,29 +1070,25 @@ internal fun LanguagePickerDialog(
         title = { Text(title) },
         text = {
             LazyColumn(Modifier.height(420.dp)) {
-                if (onPickUniversal != null) {
-                    item(key = "universal") {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { onPickUniversal?.invoke() }
-                                .background(if (universalSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                        ) {
-                            Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                                Text(
-                                    "All ${TranslateLanguage.getAllLanguages().size} languages",
-                                    fontWeight = if (universalSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                )
-                                Text(
-                                    "Anything you hear, into English",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                if (onPickUniversal != null || onPickPair != null) {
+                    item(key = "special") {
+                        onPickPair?.let { pick ->
+                            PickerSpecial(
+                                icon = Icons.Default.SwapHoriz,
+                                title = "中文 ⇄ English",
+                                subtitle = "Two-way. Each of you reads the other's language.",
+                                selected = pairSelected,
+                                onClick = pick,
+                            )
+                        }
+                        onPickUniversal?.let { pick ->
+                            PickerSpecial(
+                                icon = Icons.Default.Public,
+                                title = "All ${TranslateLanguage.getAllLanguages().size} languages",
+                                subtitle = "Anything you hear, into English",
+                                selected = universalSelected,
+                                onClick = pick,
+                            )
                         }
                         HorizontalDivider(Modifier.padding(vertical = 4.dp))
                     }
@@ -1107,6 +1111,36 @@ internal fun LanguagePickerDialog(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** A picker row that chooses a whole mode (the Chinese pair, or everything into English). */
+@Composable
+private fun PickerSpecial(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+            Text(title, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
