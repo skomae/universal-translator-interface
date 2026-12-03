@@ -82,7 +82,7 @@ class ConversationController(
         val mode: ConversationMode = ConversationMode.UNIVERSAL,
         /** Microphone channels to record; 1 tells voices apart by sound. */
         val channels: Int = 1,
-        val layout: ConversationLayout = ConversationLayout.SUBTITLE,
+        val layout: ConversationLayout = ConversationLayout.TRANSCRIPT,
         /** Main text size in sp. */
         val textSize: Int = 34,
         /** With one channel, tell speakers apart by voice (downloads a small model). */
@@ -234,7 +234,7 @@ class ConversationController(
             ?: ConversationMode.UNIVERSAL,
         channels = prefs.getInt("channels", 1),
         layout = prefs.getString("layout", null)?.let { runCatching { ConversationLayout.valueOf(it) }.getOrNull() }
-            ?: ConversationLayout.SUBTITLE,
+            ?: ConversationLayout.TRANSCRIPT,
         textSize = prefs.getInt("textSize", 34),
         identifyVoices = prefs.getBoolean("identifyVoices", true),
         openOnUnfold = prefs.getBoolean("openOnUnfold", false),
@@ -465,7 +465,7 @@ class ConversationController(
         _state.update {
             it.copy(
                 visible = true, listening = false, turns = demo, live = null, hold = null,
-                settings = it.settings.copy(layout = ConversationLayout.SUBTITLE, textSize = 20),
+                settings = it.settings.copy(layout = ConversationLayout.TRANSCRIPT, textSize = 20),
             )
         }
     }

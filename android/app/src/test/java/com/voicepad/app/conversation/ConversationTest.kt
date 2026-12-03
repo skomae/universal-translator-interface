@@ -198,11 +198,11 @@ class ConversationEngineTest {
 }
 
 class LayoutCycleTest {
-    @Test fun subtitlesIsTheFirstAndDefaultLayout() {
-        assertEquals(ConversationLayout.SUBTITLE, ConversationLayout.entries.first())
+    @Test fun theTranscriptLayoutIsTheDefault() {
         assertEquals("Subtitles", ConversationLayout.SUBTITLE.label)
+        assertEquals("Transcript", ConversationLayout.TRANSCRIPT.label)
         // A fresh install opens in it: the settings default and the load fallback agree.
-        assertEquals(ConversationLayout.SUBTITLE, ConversationController.Settings().layout)
+        assertEquals(ConversationLayout.TRANSCRIPT, ConversationController.Settings().layout)
     }
 
     @Test fun cyclesThroughEveryLayoutAndWrapsAround() {
