@@ -486,9 +486,11 @@ class ConversationController(
                     log("${f.name}|EMPTY")
                     continue
                 }
+                val started = System.currentTimeMillis()
                 val transcript = runCatching { host.transcribeForConversation(samples) }.getOrNull()
+                val took = System.currentTimeMillis() - started
                 if (transcript == null) {
-                    log("${f.name}|ERROR")
+                    log("${f.name}|ERROR|ms=$took")
                     continue
                 }
                 val text = transcript.text.trim()
@@ -496,7 +498,10 @@ class ConversationController(
                     transcript.language, translator.languageCandidates(text), text, settings.theirLanguage,
                 )
                 val roman = translator.romanize(language, text)
-                log("${f.name}|model=${transcript.language}|lang=$language|${text.replace('\n', ' ')}|roman=$roman")
+                log(
+                    "${f.name}|ms=$took|model=${transcript.language}|lang=$language|" +
+                        "${text.replace('\n', ' ')}|roman=$roman",
+                )
                 if (language != "en" && text.isNotEmpty()) {
                     val translated = runCatching { translator.translate(text, language) }.getOrNull()
                     log("${f.name}|EN|${translated?.english ?: "NO_PACK"}")
