@@ -22,11 +22,8 @@ object DeviceRomanizer {
     val romanizer = Romanizer(::transliterate)
 
     /** Pinyin for [text] if it reads as Mandarin (Chinese characters, no Japanese kana), else null. */
-    fun mandarinPinyin(text: String, language: String? = null): String? {
-        if (language == "ja" || language == "yue" || language == "ko") return null
-        if (!LanguageTags.containsHan(text) || LanguageTags.containsKana(text)) return null
-        return romanizer.pinyin(text)
-    }
+    fun mandarinPinyin(text: String, language: String? = null): String? =
+        romanizer.mandarinPinyin(text, language)
 
     /** The most common reading of one character, with tone marks ("le" for 了). */
     fun usualReading(char: String): String? = transliterate("Han-Latin", char)?.trim()?.takeIf { it.isNotEmpty() }

@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voicepad.app.conversation.ConversationController
+import com.voicepad.app.conversation.ConversationMode
 import com.voicepad.app.conversation.Glyphs
 import com.voicepad.app.conversation.LanguageNames
 import com.voicepad.app.conversation.SpeakerRef
@@ -154,7 +155,7 @@ internal fun StagePane(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     if (turn != null) {
-                        item(key = "hero") { Hero(turn, stage.phase, language, textSize, color, motion) }
+                        item(key = "hero") { Hero(turn, stage.phase, language, textSize, color, motion, state.settings.mode) }
                     }
                     if (showHistory) {
                         val newestFirst = stage.history.asReversed()
@@ -168,7 +169,7 @@ internal fun StagePane(
 
 /** The newest thought as [language]'s reader sees it. */
 @Composable
-private fun Hero(turn: Turn, phase: Phase, language: String, textSize: Int, color: Color, motion: Boolean) {
+private fun Hero(turn: Turn, phase: Phase, language: String, textSize: Int, color: Color, motion: Boolean, mode: ConversationMode) {
     val original = turn.language == language
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
         Box(Modifier.width(5.dp).fillMaxHeight().background(color, RoundedCornerShape(3.dp)))
@@ -176,7 +177,7 @@ private fun Hero(turn: Turn, phase: Phase, language: String, textSize: Int, colo
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    ConversationController.speakerLabel(turn) + when (phase) {
+                    ConversationController.speakerLabel(turn, mode) + when (phase) {
                         Phase.SPEAKING -> " · speaking…"
                         Phase.HOLDING -> " · thinking…"
                         Phase.WORKING -> " · translating…"

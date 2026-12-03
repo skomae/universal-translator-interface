@@ -2,9 +2,12 @@ package com.voicepad.app.conversation
 
 import com.voicepad.app.audio.InputDeviceNaming
 import com.voicepad.app.transcription.EngineChoice
+import com.voicepad.app.transcription.Romanizer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
@@ -208,5 +211,89 @@ class LayoutCycleTest {
         repeat(ConversationLayout.entries.size - 1) { layout = layout.next(); seen += layout }
         assertEquals(ConversationLayout.entries.toList(), seen)
         assertEquals(ConversationLayout.SUBTITLE, layout.next())
+    }
+}
+
+class ConversationDetectTest {
+    private val none = emptyList<Pair<String, Float>>()
+
+    @Test fun frenchComesFromTheSpeechModel() {
+        assertEquals("fr", ConversationDetect.language("fr", none, "On devrait partir vers six heures.", "en"))
+    }
+
+    @Test fun spanishComesFromTheTextDetectorWhenTheModelIsSilent() {
+        val guesses = listOf("es" to 0.92f, "fr" to 0.04f)
+        assertEquals("es", ConversationDetect.language(null, guesses, "¿Dónde está la estación?", "en"))
+    }
+
+    @Test fun chineseCharactersAreChineseEvenWhenTheModelSaysEnglish() {
+        assertEquals("zh", ConversationDetect.language("en", none, "你好，今天过得怎么样？", "en"))
+    }
+
+    @Test fun kanaIsJapanese() {
+        assertEquals("ja", ConversationDetect.language(null, none, "こんにちは、元気ですか？", "en"))
+    }
+
+    @Test fun englishStaysEnglish() {
+        assertEquals("en", ConversationDetect.language("en", listOf("en" to 0.99f), "See you at six.", "zh"))
+    }
+
+    @Test fun nothingRecognisableFallsBackToEnglish() {
+        assertEquals("en", ConversationDetect.language(null, none, "…", null))
+    }
+
+    @Test fun expectedLanguageIsTheLastResort() {
+        assertEquals("de", ConversationDetect.language(null, none, "ok", "de"))
+    }
+
+    @Test fun hangulIsKoreanAndCyrillicIsRussian() {
+        assertEquals("ko", ConversationDetect.byScript("안녕하세요"))
+        assertEquals("ru", ConversationDetect.byScript("Привет"))
+    }
+}
+
+class UniversalPipelineTest {
+    @Test fun targetIsAlwaysEnglish() {
+        assertEquals("en", UniversalPipeline.target("fr"))
+        assertEquals("en", UniversalPipeline.target("zh"))
+        assertEquals("en", UniversalPipeline.target("en"))
+    }
+
+    @Test fun englishIsNeverTranslated() {
+        assertFalse(UniversalPipeline.needsTranslation("en"))
+        assertTrue(UniversalPipeline.needsTranslation("fr"))
+        assertTrue(UniversalPipeline.needsTranslation("zh"))
+    }
+
+    @Test fun universalIsTheDefaultMode() {
+        assertEquals(ConversationMode.UNIVERSAL, ConversationController.Settings().mode)
+        assertEquals("Universal", ConversationMode.UNIVERSAL.label)
+        assertEquals("Paired", ConversationMode.PAIRED.label)
+    }
+}
+
+class PinyinDisplayTest {
+    // The same ICU transforms Android ships, on the JVM.
+    private val romanizer = Romanizer { id, text ->
+        com.ibm.icu.text.Transliterator.getInstance(id).transliterate(text)
+    }
+
+    @Test fun chineseGetsPinyin() {
+        val pinyin = romanizer.mandarinPinyin("你好，今天过得怎么样？", "zh")
+        assertNotNull(pinyin)
+        assertTrue(pinyin!!.contains("nǐ"))
+    }
+
+    @Test fun japaneseGetsNoneEvenWithOnlyKanji() {
+        assertNull(romanizer.mandarinPinyin("東京", "ja"))
+        assertNull(romanizer.mandarinPinyin("こんにちは", "ja"))
+    }
+
+    @Test fun hangulGetsNone() {
+        assertNull(romanizer.mandarinPinyin("안녕하세요", "ko"))
+    }
+
+    @Test fun englishGetsNone() {
+        assertNull(romanizer.mandarinPinyin("See you at six.", "en"))
     }
 }

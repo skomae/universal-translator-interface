@@ -65,6 +65,17 @@ class Romanizer(private val transliterate: (id: String, text: String) -> String?
         return tidy(out.toString()).ifBlank { null }
     }
 
+    /**
+     * Pinyin for [text] when it reads as Mandarin: Chinese characters without
+     * Japanese kana. Japanese kanji readings differ from Chinese and Cantonese
+     * uses Jyutping, so those get none — better none than a wrong guide.
+     */
+    fun mandarinPinyin(text: String, language: String? = null): String? {
+        if (language == "ja" || language == "yue" || language == "ko") return null
+        if (!LanguageTags.containsHan(text) || LanguageTags.containsKana(text)) return null
+        return pinyin(text)
+    }
+
     /** Collapses spacing and turns full-width CJK punctuation into plain punctuation. */
     private fun tidy(text: String): String = text
         .replace('，', ',').replace('。', '.').replace('？', '?').replace('！', '!')

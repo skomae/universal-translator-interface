@@ -62,9 +62,19 @@ class EnglishTranslator(private val context: Context) {
 
         val romanization = romanizer.romanize(language, text)
         // ML Kit translates written Chinese; Cantonese text is written the same way.
-        val source = TranslateLanguage.fromLanguageTag(if (language == "yue") "zh" else language)
-            ?: throw UnsupportedOperationException("Translation from ${LanguageTags.displayName(language)} isn't supported on-device.")
-        val translator = translators.getOrPut(source) {
+        val translator = englishClient(language)
+        translator.downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
+        savePacks()
+        val english = translator.translate(text).await()
+        return Result(language, english, romanization)
+    }
+
+    /** The client that translates [from] into English (ML Kit has no English→English pack). */
+    private fun englishClient(from: String): Translator {
+        // ML Kit translates written Chinese; Cantonese text is written the same way.
+        val source = TranslateLanguage.fromLanguageTag(if (from == "yue") "zh" else from)
+            ?: throw UnsupportedOperationException("Translation from ${LanguageTags.displayName(from)} isn't supported on-device.")
+        return translators.getOrPut(source) {
             Translation.getClient(
                 TranslatorOptions.Builder()
                     .setSourceLanguage(source)
@@ -72,10 +82,6 @@ class EnglishTranslator(private val context: Context) {
                     .build()
             )
         }
-        translator.downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
-        savePacks()
-        val english = translator.translate(text).await()
-        return Result(language, english, romanization)
     }
 
     // Conversation mode translates both ways between any two languages.
@@ -97,6 +103,18 @@ class EnglishTranslator(private val context: Context) {
         restorePacks()
         pairClient(a, b).downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
         pairClient(b, a).downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
+        savePacks()
+    }
+
+    /**
+     * Downloads what Universal mode needs for [source]: the pack that turns it
+     * into English. English needs nothing; other languages download on first use.
+     */
+    suspend fun prepareEnglish(source: String) {
+        val code = LanguageTags.fromModel(source)
+        if (code == null || LanguageTags.isEnglish(code)) return
+        restorePacks()
+        englishClient(code).downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
         savePacks()
     }
 

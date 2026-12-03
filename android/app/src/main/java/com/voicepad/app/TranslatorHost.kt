@@ -10,6 +10,7 @@ import com.voicepad.app.data.NoteStore
 import com.voicepad.app.data.RevisionSource
 import com.voicepad.app.data.TranscriptionStatus
 import com.voicepad.app.data.withTranscription
+import com.voicepad.app.conversation.ConversationMode
 import com.voicepad.app.transcription.AutoEngine
 import com.voicepad.app.transcription.EngineChoice
 import com.voicepad.app.transcription.ModelManager
@@ -225,10 +226,11 @@ class TranslatorHost(
      * chosen model, and start loading it. Listening itself begins when the
      * conversation screen opens.
      */
-    fun completeOnboarding(myLanguage: String, theirLanguage: String, choice: EngineChoice) {
+    fun completeOnboarding(myLanguage: String, theirLanguage: String, choice: EngineChoice, mode: ConversationMode) {
         context.getSharedPreferences("conversation", Context.MODE_PRIVATE).edit {
             putString("myLanguage", myLanguage)
             putString("theirLanguage", theirLanguage)
+            putString("mode", mode.name)
         }
         prefs.edit { putBoolean("onboarded", true) }
         // Say so before the model load starts, so the screen switches straight away.

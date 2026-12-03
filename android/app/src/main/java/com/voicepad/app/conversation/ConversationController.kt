@@ -22,6 +22,7 @@ import com.voicepad.app.glasses.GlassesController
 import com.voicepad.app.glasses.GlassesScope
 import com.voicepad.app.transcription.ChunkPlanner.Span
 import com.voicepad.app.transcription.EnglishTranslator
+import com.voicepad.app.transcription.LanguageTags
 import com.voicepad.app.transcription.SpeechDetector
 import com.voicepad.app.speech.SpeechOutput
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -75,6 +76,8 @@ class ConversationController(
     data class Settings(
         val myLanguage: String = "en",
         val theirLanguage: String = "zh",
+        /** Universal translates anything into English; Paired is the locked two-language rule. */
+        val mode: ConversationMode = ConversationMode.UNIVERSAL,
         /** Microphone channels to record; 1 tells voices apart by sound. */
         val channels: Int = 1,
         val layout: ConversationLayout = ConversationLayout.SUBTITLE,
@@ -190,6 +193,14 @@ class ConversationController(
         /** Who said [turn], for labels and the saved transcript. */
         fun speakerLabel(turn: Turn): String = speakerLabel(turn.speaker, turn.language)
 
+        /** Universal has no fixed pair: English is yours, anything else is the other person's. */
+        fun speakerLabel(turn: Turn, mode: ConversationMode, @Suppress("UNUSED_PARAMETER") myLanguage: String = "en"): String =
+            if (mode == ConversationMode.UNIVERSAL) {
+                if (LanguageTags.isEnglish(turn.language)) "You" else "Them"
+            } else {
+                speakerLabel(turn)
+            }
+
         fun speakerLabel(speaker: SpeakerRef?, language: String): String = when (speaker?.source) {
             null -> LanguageNames.native(language)
             SpeakerSource.CHANNEL -> "Mic ${speaker.index + 1}"
@@ -221,6 +232,8 @@ class ConversationController(
     private fun loadSettings() = Settings(
         myLanguage = prefs.getString("myLanguage", null) ?: "en",
         theirLanguage = prefs.getString("theirLanguage", null) ?: "zh",
+        mode = prefs.getString("mode", null)?.let { runCatching { ConversationMode.valueOf(it) }.getOrNull() }
+            ?: ConversationMode.UNIVERSAL,
         channels = prefs.getInt("channels", 1),
         layout = prefs.getString("layout", null)?.let { runCatching { ConversationLayout.valueOf(it) }.getOrNull() }
             ?: ConversationLayout.SUBTITLE,
@@ -240,6 +253,7 @@ class ConversationController(
     private fun saveSettings(s: Settings) = prefs.edit {
         putString("myLanguage", s.myLanguage)
         putString("theirLanguage", s.theirLanguage)
+        putString("mode", s.mode.name)
         putInt("channels", s.channels)
         putString("layout", s.layout.name)
         putInt("textSize", s.textSize)
@@ -265,6 +279,17 @@ class ConversationController(
     fun setLanguages(mine: String, theirs: String) {
         val (a, b) = if (mine == theirs) settings.theirLanguage to settings.myLanguage else mine to theirs
         changeSettings { it.copy(myLanguage = a, theirLanguage = b) }
+        if (_state.value.visible) prepareTranslation()
+    }
+
+    /**
+     * Switches between Universal and Paired. Old turns were translated under
+     * the other rule, so the feed is cleared rather than reinterpreting them.
+     */
+    fun setMode(mode: ConversationMode) {
+        if (mode == settings.mode) return
+        changeSettings { it.copy(mode = mode) }
+        clearTurns()
         if (_state.value.visible) prepareTranslation()
     }
 
@@ -356,35 +381,34 @@ class ConversationController(
         val demo = listOf(
             Turn(
                 id = 1, session = DEMO_SESSION, speaker = SpeakerRef(SpeakerSource.VOICE, 1),
-                language = "zh", text = "你好，今天过得怎么样？", target = "en",
-                translation = "Hi — how's your day going?", start = 0, end = SR,
+                language = "fr", text = "On devrait partir vers six heures.", target = "en",
+                translation = "We should leave around six.", start = 0, end = SR,
             ),
             Turn(
                 id = 2, session = DEMO_SESSION, speaker = SpeakerRef(SpeakerSource.VOICE, 1),
-                language = "zh",
-                text = "我觉得我们六点左右出发比较好，这样就能避开最堵的时候，然后路上找个地方吃晚饭。桥边有一家面馆听说不错，那个时间还早，应该不用排队。",
-                target = "en",
-                translation = "I think we should set off around six so we miss the worst of the traffic, and then " +
-                    "stop somewhere on the way for dinner — there's a noodle place by the bridge that's supposed " +
-                    "to be very good, and it's early enough that we shouldn't have to queue for a table.",
-                start = SR, end = 2 * SR,
+                language = "es", text = "¿Dónde está la estación de tren?", target = "en",
+                translation = "Where is the train station?", start = SR, end = 2 * SR,
             ),
             Turn(
                 id = 3, session = DEMO_SESSION, speaker = SpeakerRef(SpeakerSource.VOICE, 0),
-                language = "en", text = "Sounds good — see you at six.", target = "zh",
-                translation = "好，六点见。", start = 2 * SR, end = 3 * SR,
+                // English is never translated in Universal: there is no translation line.
+                language = "en", text = "Sounds good — see you at six.", target = "en",
+                translation = null, start = 2 * SR, end = 3 * SR,
             ),
             Turn(
                 id = 4, session = DEMO_SESSION, speaker = SpeakerRef(SpeakerSource.VOICE, 1),
-                language = "zh", text = "那个……我明天可能会晚到一会儿，你们先开始吧。", target = "en",
-                pending = true, start = 3 * SR, end = 4 * SR,
+                language = "zh", text = "你好，今天过得怎么样？", target = "en",
+                translation = "Hi — how's your day going?",
+                romanization = "nǐ hǎo, jīn tiān guò de zěn me yàng?",
+                start = 3 * SR, end = 4 * SR,
             ),
         )
         // Visible, so opening the app doesn't start listening or touch the note store.
+        // A smaller size so all four sample turns fit in one photograph.
         _state.update {
             it.copy(
                 visible = true, listening = false, turns = demo, live = null, hold = null,
-                settings = it.settings.copy(layout = ConversationLayout.SUBTITLE),
+                settings = it.settings.copy(layout = ConversationLayout.SUBTITLE, textSize = 20),
             )
         }
     }
@@ -812,13 +836,21 @@ class ConversationController(
         if (text.isEmpty()) return
 
         val pair = settings.pair
+        val mode = settings.mode
         val previous = _state.value.turns.lastOrNull { it.session == s.number }
         val byChannel = multiChannel && !_state.value.channelsIdentical
         val channelSpeaker = SpeakerRef(SpeakerSource.CHANNEL, channel).takeIf { byChannel }
         // A channel's speaker usually keeps to one language; otherwise people take turns.
-        val fallback = channelSpeaker?.let { ref -> _state.value.turns.lastOrNull { it.speaker == ref }?.language }
-            ?: previous?.let { ConversationLanguages.target(pair, it.language) }
-        val language = ConversationLanguages.spoken(pair, transcript.language, translator.languageCandidates(text), text, fallback)
+        val lastForChannel = channelSpeaker?.let { ref -> _state.value.turns.lastOrNull { it.speaker == ref }?.language }
+        val fallback = lastForChannel
+            ?: if (mode == ConversationMode.UNIVERSAL) previous?.language
+            else previous?.let { ConversationLanguages.target(pair, it.language) }
+        val candidates = translator.languageCandidates(text)
+        val language = if (mode == ConversationMode.UNIVERSAL) {
+            ConversationDetect.language(transcript.language, candidates, text, settings.theirLanguage)
+        } else {
+            ConversationLanguages.spoken(pair, transcript.language, candidates, text, fallback)
+        }
         val speaker = channelSpeaker ?: voiceSpeaker(audio, language, pair)
 
         val window = settings.thinkingPause
@@ -833,7 +865,7 @@ class ConversationController(
         } else {
             Turn(
                 id = nextTurnId++, session = s.number, speaker = speaker, language = language, text = text,
-                target = ConversationLanguages.target(pair, language),
+                target = if (mode == ConversationMode.UNIVERSAL) UniversalPipeline.TARGET else ConversationLanguages.target(pair, language),
                 // Until the real translation lands, the preview's is better than nothing.
                 translation = _state.value.live?.takeIf { it.language == language }?.translation,
                 pending = true,
@@ -866,7 +898,15 @@ class ConversationController(
 
     /** Who spoke [audio] when there's one channel (or the channels are identical). */
     private suspend fun voiceSpeaker(audio: FloatArray, language: String, pair: Pair<String, String>): SpeakerRef {
-        val byLanguage = SpeakerRef(SpeakerSource.LANGUAGE, if (language == pair.first) 0 else 1)
+        // Universal has no pair: English is the reader's side, everything else theirs.
+        val byLanguage = SpeakerRef(
+            SpeakerSource.LANGUAGE,
+            if (settings.mode == ConversationMode.UNIVERSAL) {
+                if (LanguageTags.isEnglish(language)) 0 else 1
+            } else {
+                if (language == pair.first) 0 else 1
+            },
+        )
         val model = embedder
         if (!settings.identifyVoices || model == null) return byLanguage
         val embedding = runCatching {
@@ -920,41 +960,75 @@ class ConversationController(
         if (session !== s || !_state.value.listening) return
         if (text.isEmpty()) return
         val pair = settings.pair
+        val mode = settings.mode
         val speaker = SpeakerRef(SpeakerSource.CHANNEL, lane.channel).takeIf { multiChannel && !_state.value.channelsIdentical }
-        val language = ConversationLanguages.spoken(
-            pair, result.language, translator.languageCandidates(text), text,
-            fallback = speaker?.let { ref -> _state.value.turns.lastOrNull { it.speaker == ref }?.language },
-        )
+        val candidates = translator.languageCandidates(text)
+        val language = if (mode == ConversationMode.UNIVERSAL) {
+            ConversationDetect.language(result.language, candidates, text, settings.theirLanguage)
+        } else {
+            ConversationLanguages.spoken(
+                pair, result.language, candidates, text,
+                fallback = speaker?.let { ref -> _state.value.turns.lastOrNull { it.speaker == ref }?.language },
+            )
+        }
+        val alreadyEnglish = mode == ConversationMode.UNIVERSAL && !UniversalPipeline.needsTranslation(language)
         val old = _state.value.live
         val live = Turn(
             id = -1, session = s.number, speaker = speaker, language = language, text = text,
-            target = ConversationLanguages.target(pair, language),
+            target = if (mode == ConversationMode.UNIVERSAL) UniversalPipeline.TARGET else ConversationLanguages.target(pair, language),
             // Keep showing the previous translation until the new one arrives.
-            translation = old?.translation?.takeIf { old.language == language },
+            translation = if (alreadyEnglish) null else old?.translation?.takeIf { old.language == language },
             romanization = translator.romanize(language, text), start = from, end = now,
         )
         _state.update { it.copy(live = live) }
-        if (old?.text != text) {
+        if (!alreadyEnglish && old?.text != text) {
             liveTranslateJob?.cancel()
             liveTranslateJob = scope.launch {
                 delay(200) // let quick changes settle
-                val translated = runCatching { translator.translate(text, live.language, live.target) }.getOrNull() ?: return@launch
-                _state.update { st ->
-                    val current = st.live
-                    if (current?.text == text) st.copy(live = current.copy(translation = translated)) else st
+                if (mode == ConversationMode.UNIVERSAL) {
+                    val translated = runCatching { translator.translate(text, live.language) }.getOrNull() ?: return@launch
+                    _state.update { st ->
+                        val current = st.live
+                        if (current?.text == text) {
+                            st.copy(live = current.copy(translation = translated.english, romanization = translated.romanization ?: current.romanization))
+                        } else st
+                    }
+                } else {
+                    val translated = runCatching { translator.translate(text, live.language, live.target) }.getOrNull() ?: return@launch
+                    _state.update { st ->
+                        val current = st.live
+                        if (current?.text == text) st.copy(live = current.copy(translation = translated)) else st
+                    }
                 }
             }
         }
     }
 
-    /** Translates turn [id] (again, if its text grew) into the other language. */
+    /** Translates turn [id] (again, if its text grew): into English in Universal, else the other language. */
     private fun translate(id: Long) {
         translationJobs.remove(id)?.cancel()
         val turn = _state.value.turns.firstOrNull { it.id == id } ?: return
         val source = turn.text
+        val universal = settings.mode == ConversationMode.UNIVERSAL
+        // Universal never translates English: the reader already has it.
+        if (universal && !UniversalPipeline.needsTranslation(turn.language)) {
+            _state.update { st ->
+                st.copy(turns = st.turns.map { t ->
+                    if (t.id == id && t.text == source) {
+                        t.copy(translation = null, pending = false, translationFailed = false)
+                    } else t
+                })
+            }
+            return
+        }
         val job = scope.launch {
-            val outcome = try {
-                Result.success(translator.translate(source, turn.language, turn.target))
+            val outcome: Result<TurnTranslation> = try {
+                if (universal) {
+                    val r = translator.translate(source, turn.language)
+                    Result.success(TurnTranslation(r.english, r.language, r.romanization))
+                } else {
+                    Result.success(TurnTranslation(translator.translate(source, turn.language, turn.target), turn.target, null))
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -964,8 +1038,19 @@ class ConversationController(
                 st.copy(turns = st.turns.map { t ->
                     if (t.id != id || t.text != source) t
                     else outcome.fold(
-                        onSuccess = { tr ->
-                            t.copy(translation = tr, translationFailed = false, pending = false, translationRomanization = translator.romanize(t.target, tr))
+                        onSuccess = { result ->
+                            if (universal) {
+                                // The speech model's tag may have been wrong; the translator's detection is firmer.
+                                t.copy(
+                                    language = result.language ?: t.language,
+                                    translation = result.text,
+                                    romanization = result.romanization ?: t.romanization,
+                                    translationFailed = false,
+                                    pending = false,
+                                )
+                            } else {
+                                t.copy(translation = result.text, translationFailed = false, pending = false, translationRomanization = result.text?.let { translator.romanize(t.target, it) })
+                            }
                         },
                         onFailure = { t.copy(translationFailed = true, pending = false) },
                     )
@@ -977,8 +1062,14 @@ class ConversationController(
         job.invokeOnCompletion { if (translationJobs[id] === job) translationJobs.remove(id) }
     }
 
+    /** One translation result, whichever mode asked for it. */
+    private data class TurnTranslation(val text: String?, val language: String?, val romanization: String?)
+
     private fun transcriptOf(sessionNumber: Int) =
-        Turns.transcript(_state.value.turns.filter { it.session == sessionNumber }, ::speakerLabel)
+        Turns.transcript(
+            _state.value.turns.filter { it.session == sessionNumber },
+            { turn -> speakerLabel(turn, settings.mode, settings.myLanguage) },
+        )
 
     /** Saves the session as a note: the speaker-labelled transcript with translations, plus its audio. */
     private fun save(s: Session) {
@@ -1010,16 +1101,23 @@ class ConversationController(
 
     // region Models
 
-    /** Downloads the two languages' translation packs in the background. */
+    /** Downloads the translation packs this mode needs in the background. */
     private var prepareJob: Job? = null
 
     private fun prepareTranslation() {
         prepareJob?.cancel()
+        val mode = settings.mode
         val (a, b) = settings.pair
+        val their = settings.theirLanguage
         prepareJob = scope.launch {
             _state.update { it.copy(translation = Readiness.Preparing()) }
             try {
-                translator.prepare(a, b)
+                if (mode == ConversationMode.UNIVERSAL) {
+                    // Only their side's language is known; other sources download on first use.
+                    translator.prepareEnglish(their)
+                } else {
+                    translator.prepare(a, b)
+                }
                 _state.update { it.copy(translation = Readiness.Ready) }
             } catch (e: CancellationException) {
                 throw e

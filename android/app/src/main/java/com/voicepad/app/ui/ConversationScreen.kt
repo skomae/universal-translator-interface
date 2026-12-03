@@ -112,6 +112,7 @@ import com.voicepad.app.TranslatorHost.EngineStatus
 import com.voicepad.app.conversation.ConversationController
 import com.voicepad.app.conversation.ConversationController.Readiness
 import com.voicepad.app.conversation.ConversationLayout
+import com.voicepad.app.conversation.ConversationMode
 import com.voicepad.app.conversation.LanguageNames
 import com.voicepad.app.conversation.SpeakerRef
 import com.voicepad.app.conversation.SpeakerSource
@@ -121,7 +122,9 @@ import com.voicepad.app.glasses.GlassesController
 import com.voicepad.app.glasses.GlassesScope
 import com.voicepad.app.glasses.GlassesScreen
 import com.voicepad.app.glasses.GlassesStatus
+import com.voicepad.app.transcription.DeviceRomanizer
 import com.voicepad.app.transcription.EngineChoice
+import com.voicepad.app.transcription.LanguageTags
 import kotlinx.coroutines.delay
 
 /**
@@ -274,6 +277,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
             conversation, state, hostState, host.conversationMicChannels(), glassesState,
             onSetInput = host::setInput,
             onSetTheme = host::setTheme,
+            onUseEngine = host::setEngineChoice,
             onPick = { picking = it },
             onChangeModel = { showModels = true },
             onToggleGlasses = setGlasses,
@@ -294,6 +298,9 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
 }
 
 internal enum class Side { MINE, THEIRS }
+
+/** Models that hear languages from all over, not only one pair. */
+private val MULTILINGUAL_ENGINES = setOf(EngineChoice.WHISPER_SMALL, EngineChoice.WHISPER_TURBO)
 
 /** Speaking turns aloud; absent (e.g. in previews, or on the cover screen) the speaker icons are hidden. */
 internal class SpeakActions(
@@ -464,9 +471,12 @@ internal fun SubtitlePane(state: ConversationController.UiState, modifier: Modif
 }
 
 /** Who is speaking, in the subtitle feed's plain words: never "Speaker 1/2". */
-private fun subtitleWho(turn: Turn, settings: ConversationController.Settings): String = when (turn.language) {
-    settings.myLanguage -> "You"
-    settings.theirLanguage -> "Them"
+private fun subtitleWho(turn: Turn, settings: ConversationController.Settings): String = when {
+    // Universal has no fixed pair: English is yours, anything else is the other person.
+    settings.mode == ConversationMode.UNIVERSAL ->
+        if (LanguageTags.isEnglish(turn.language)) "You" else "Them"
+    turn.language == settings.myLanguage -> "You"
+    turn.language == settings.theirLanguage -> "Them"
     else -> LanguageNames.native(turn.language)
 }
 
@@ -507,6 +517,21 @@ private fun SubtitleTurn(turn: Turn, textSize: Int, label: String?) {
                 color = MaterialTheme.colorScheme.onSurface,
             )
             if (!awaiting && turn.language != "en") {
+                // English readers can't read Chinese: pinyin sits above the characters.
+                val pinyin = if (turn.language == "zh") {
+                    turn.romanization ?: DeviceRomanizer.mandarinPinyin(turn.text, turn.language)
+                } else null
+                pinyin?.let {
+                    Text(
+                        it,
+                        fontSize = 13.sp,
+                        lineHeight = (13 * 1.3f).sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
                 Text(
                     turn.text,
                     fontSize = 16.sp,
@@ -514,7 +539,7 @@ private fun SubtitleTurn(turn: Turn, textSize: Int, label: String?) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 6.dp),
+                    modifier = Modifier.padding(top = if (pinyin != null) 3.dp else 6.dp),
                 )
             }
         }
@@ -566,14 +591,24 @@ internal fun TranscriptPane(state: ConversationController.UiState, textSize: Int
                 Spacer(Modifier.width(10.dp))
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        val who = ConversationController.speakerLabel(turn, state.settings.mode, state.settings.myLanguage)
+                        val label = if (state.settings.mode == ConversationMode.UNIVERSAL || turn.speaker != null) {
+                            "$who · "
+                        } else ""
                         Text(
-                            (if (turn.speaker == null) "" else ConversationController.speakerLabel(turn) + " · ") +
-                                LanguageNames.native(turn.language) + if (isLive) " · speaking…" else "",
+                            label + LanguageNames.native(turn.language) + if (isLive) " · speaking…" else "",
                             style = MaterialTheme.typography.labelLarge,
                             color = color,
                         )
                         // Says the translation, for the other person.
                         SpeakButton(turn, turn.target, color)
+                    }
+                    // Pinyin above the Chinese: generated when the turn has none stored.
+                    val pinyin = if (turn.language == "zh") {
+                        turn.romanization ?: DeviceRomanizer.mandarinPinyin(turn.text, turn.language)
+                    } else null
+                    pinyin?.let {
+                        Text(it, fontSize = (size * 0.45f).sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(
                         turn.text,
@@ -581,7 +616,7 @@ internal fun TranscriptPane(state: ConversationController.UiState, textSize: Int
                         lineHeight = (size * 0.95f).sp,
                         fontStyle = if (isLive) FontStyle.Italic else FontStyle.Normal,
                     )
-                    turn.romanization?.let {
+                    turn.romanization?.takeIf { pinyin == null }?.let {
                         Text(it, fontSize = (size * 0.45f).sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(
@@ -944,6 +979,7 @@ private fun ConversationSettingsSheet(
     glasses: GlassesStatus,
     onSetInput: (String?) -> Unit,
     onSetTheme: (ThemeMode) -> Unit,
+    onUseEngine: (EngineChoice) -> Unit,
     onPick: (Side) -> Unit,
     onChangeModel: () -> Unit,
     onToggleGlasses: (Boolean) -> Unit,
@@ -958,6 +994,32 @@ private fun ConversationSettingsSheet(
             Text("Conversation", style = MaterialTheme.typography.titleMedium)
             HistoryRowInSettings(onOpenHistory)
             HorizontalDivider()
+
+            SectionTitle("Mode")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ConversationMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = settings.mode == mode,
+                        onClick = { conversation.setMode(mode) },
+                        label = { Text(mode.label) },
+                    )
+                }
+            }
+            Text(settings.mode.description, style = MaterialTheme.typography.bodySmall, color = muted)
+            if (settings.mode == ConversationMode.UNIVERSAL) {
+                val engine = hostState.activeEngine
+                if (engine !in MULTILINGUAL_ENGINES) {
+                    Text(
+                        "${engine.shortName} only hears ${engine.languages}. Universal needs a multilingual model.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                    TextButton(onClick = { onUseEngine(EngineChoice.WHISPER_TURBO) }) {
+                        Text("Use Whisper turbo (560 MB)")
+                    }
+                }
+            }
 
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
                 Text("Text size", Modifier.weight(1f))
@@ -1009,7 +1071,11 @@ private fun ConversationSettingsSheet(
                 OutlinedButton(onClick = { onPick(Side.THEIRS) }) { Text(LanguageNames.english(settings.theirLanguage)) }
             }
             val engine = hostState.activeEngine
-            val recommended = EngineChoice.recommendedFor(settings.myLanguage, settings.theirLanguage, hostState.installedEngines)
+            val recommended = if (settings.mode == ConversationMode.UNIVERSAL) {
+                EngineChoice.WHISPER_TURBO
+            } else {
+                EngineChoice.recommendedFor(settings.myLanguage, settings.theirLanguage, hostState.installedEngines)
+            }
             SectionTitle("Speech model")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -1021,13 +1087,22 @@ private fun ConversationSettingsSheet(
                 }
                 TextButton(onClick = onChangeModel) { Text("Change") }
             }
-            Text(
-                if (engine.understands(settings.myLanguage) && engine.understands(settings.theirLanguage)) "It understands both languages."
-                else "It can't hear ${listOf(settings.myLanguage, settings.theirLanguage).filterNot(engine::understands).joinToString(" or ") { LanguageNames.english(it) }}; " +
-                    "${recommended.shortName} (${recommended.approximateSize}) can.",
-                style = MaterialTheme.typography.bodySmall,
-                color = if (engine.understands(settings.myLanguage) && engine.understands(settings.theirLanguage)) muted else MaterialTheme.colorScheme.error,
-            )
+            if (settings.mode == ConversationMode.UNIVERSAL) {
+                Text(
+                    if (engine in MULTILINGUAL_ENGINES) "It hears languages from all over, not only this pair."
+                    else "It only hears ${engine.languages}; ${recommended.shortName} (${recommended.approximateSize}) hears any language.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (engine in MULTILINGUAL_ENGINES) muted else MaterialTheme.colorScheme.error,
+                )
+            } else {
+                Text(
+                    if (engine.understands(settings.myLanguage) && engine.understands(settings.theirLanguage)) "It understands both languages."
+                    else "It can't hear ${listOf(settings.myLanguage, settings.theirLanguage).filterNot(engine::understands).joinToString(" or ") { LanguageNames.english(it) }}; " +
+                        "${recommended.shortName} (${recommended.approximateSize}) can.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (engine.understands(settings.myLanguage) && engine.understands(settings.theirLanguage)) muted else MaterialTheme.colorScheme.error,
+                )
+            }
 
             SectionTitle("Microphone")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

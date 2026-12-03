@@ -56,6 +56,7 @@ import com.voicepad.app.conversation.HistoryTranscript
 import com.voicepad.app.conversation.HistoryTranscript.HistoryTurn
 import com.voicepad.app.data.Note
 import com.voicepad.app.data.NoteStore
+import com.voicepad.app.transcription.DeviceRomanizer
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -220,6 +221,18 @@ private fun HistoryTurnBlock(turn: HistoryTurn) {
         )
         turn.other?.takeIf { it.isNotBlank() }?.let { other ->
             Spacer(Modifier.height(6.dp))
+            // Chinese always carries pinyin: the saved transcript keeps none, so make it now.
+            DeviceRomanizer.mandarinPinyin(other)?.let { pinyin ->
+                Text(
+                    pinyin,
+                    fontSize = 13.sp,
+                    lineHeight = 17.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(3.dp))
+            }
             Text(
                 other,
                 fontSize = 15.sp,
