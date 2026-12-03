@@ -2,8 +2,8 @@ name: Android
 
 # - Pushes and PRs touching android/ build the APK and upload it as a
 #   workflow artifact.
-# - Pushing a tag like v0.2.0 (or running this workflow by hand with a
-#   version) also publishes the APK to a GitHub Release.
+# - Pushing a tag like v1.0.0 (or running this workflow by hand with a
+#   version) also publishes the signed APK to a GitHub Release.
 on:
   push:
     branches: [main]
@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to release, e.g. 0.2.0 (creates tag v<version>)"
+        description: "Version to release, e.g. 1.0.0 (creates tag v<version>)"
         required: true
 
 permissions:
@@ -52,8 +52,8 @@ jobs:
             name="0.0.0-ci.${{ github.run_number }}"
           fi
           echo "name=$name" >> "$GITHUB_OUTPUT"
-          echo "VOICEPAD_VERSION_NAME=$name" >> "$GITHUB_ENV"
-          echo "VOICEPAD_VERSION_CODE=${{ github.run_number }}" >> "$GITHUB_ENV"
+          echo "UNIVERSAL_VERSION_NAME=$name" >> "$GITHUB_ENV"
+          echo "UNIVERSAL_VERSION_CODE=${{ github.run_number }}" >> "$GITHUB_ENV"
 
       - name: Set up release signing
         id: signing
@@ -71,10 +71,10 @@ jobs:
           fi
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
           {
-            echo "VOICEPAD_KEYSTORE_PATH=$RUNNER_TEMP/release.jks"
-            echo "VOICEPAD_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
-            echo "VOICEPAD_KEY_ALIAS=$KEY_ALIAS"
-            echo "VOICEPAD_KEY_PASSWORD=$KEY_PASSWORD"
+            echo "UNIVERSAL_KEYSTORE_PATH=$RUNNER_TEMP/release.jks"
+            echo "UNIVERSAL_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "UNIVERSAL_KEY_ALIAS=$KEY_ALIAS"
+            echo "UNIVERSAL_KEY_PASSWORD=$KEY_PASSWORD"
           } >> "$GITHUB_ENV"
           echo "signed=true" >> "$GITHUB_OUTPUT"
 
@@ -84,17 +84,27 @@ jobs:
       - name: Build release APK
         run: ./gradlew assembleRelease --no-daemon
 
+      - name: Check the APK is signed with the release key
+        if: steps.signing.outputs.signed == 'true'
+        shell: bash
+        run: |
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          "$apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk > "$RUNNER_TEMP/certs.txt"
+          cat "$RUNNER_TEMP/certs.txt"
+          grep -q "SHA-256 digest: 49db7ccd9a4efc94f5a5db8d2f73136085c3515ea8f8ea9a4f1abd7a8c81f0dc" "$RUNNER_TEMP/certs.txt" \
+            || { echo "::error::the APK is not signed with the Universal Translator Interface release key"; exit 1; }
+
       - name: Rename APK
         id: apk
         shell: bash
         run: |
-          out="VoicePad-${{ steps.version.outputs.name }}.apk"
+          out="UniversalTranslator-${{ steps.version.outputs.name }}.apk"
           cp app/build/outputs/apk/release/app-release.apk "$out"
           echo "path=android/$out" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: VoicePad-android-${{ steps.version.outputs.name }}
+          name: UniversalTranslator-android-${{ steps.version.outputs.name }}
           path: ${{ steps.apk.outputs.path }}
 
       - name: Publish GitHub Release
@@ -102,10 +112,12 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.version.outputs.name }}
-          name: VoicePad ${{ steps.version.outputs.name }}
+          name: Universal Translator Interface ${{ steps.version.outputs.name }}
           target_commitish: ${{ github.sha }}
           files: ${{ steps.apk.outputs.path }}
           generate_release_notes: true
           body: |
-            Android APK for VoicePad ${{ steps.version.outputs.name }}. Download `VoicePad-${{ steps.version.outputs.name }}.apk` below and open it on your phone (allow installs from this source when asked).
-            ${{ steps.signing.outputs.signed == 'false' && '> **Note:** this build is signed with a temporary debug key. Uninstall any earlier VoicePad build before installing it.' || '' }}
+            Android APK for Universal Translator Interface ${{ steps.version.outputs.name }}. Download `UniversalTranslator-${{ steps.version.outputs.name }}.apk` below and open it on your phone (allow installs from this source when asked).
+
+            Everything runs on the phone: speech recognition, translation and text to speech. The speech models download once, on first use, over Wi-Fi; after that the app works with no network.
+            ${{ steps.signing.outputs.signed == 'false' && '> **Note:** this build is signed with a temporary debug key. Uninstall any earlier build before installing it.' || '' }}
