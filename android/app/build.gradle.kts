@@ -86,6 +86,10 @@ android {
             ndk { abiFilters += listOf("arm64-v8a") }
             isMinifyEnabled = true
             isShrinkResources = true
+            // A one-off migration build: release-signed but debuggable, so `run-as` can
+            // put an existing install's data back after the switch to the release key.
+            // Never set for a shipped build.
+            isDebuggable = (findProperty("universalDebuggable") as String?)?.toBoolean() ?: false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
