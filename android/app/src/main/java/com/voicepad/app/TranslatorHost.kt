@@ -4,7 +4,12 @@ import android.content.Context
 import androidx.core.content.edit
 import com.voicepad.app.audio.AudioInputs
 import com.voicepad.app.audio.InputDevice
+import com.voicepad.app.audio.WavFile
+import com.voicepad.app.data.Note
 import com.voicepad.app.data.NoteStore
+import com.voicepad.app.data.RevisionSource
+import com.voicepad.app.data.TranscriptionStatus
+import com.voicepad.app.data.withTranscription
 import com.voicepad.app.transcription.AutoEngine
 import com.voicepad.app.transcription.EngineChoice
 import com.voicepad.app.transcription.ModelManager
@@ -102,10 +107,52 @@ class TranslatorHost(
 
     private val spokenLanguage: SpokenLanguage = SpokenLanguage.AUTO
 
+    /**
+     * Notes still marked RECORDING when this process started: the app died
+     * mid-conversation, so nothing is writing them. Taken now, before a new
+     * session can create a note of its own.
+     */
+    private val abandonedAtStartup: List<Note> =
+        store.notes.value.filter { it.status == TranscriptionStatus.RECORDING }
+
     init {
         scope.launch { inputs.devices.collect { list -> _state.update { it.copy(inputDevices = list) } } }
         // So the model pickers can say what's already on the phone before anything loads.
         refreshInstalled()
+        // Finish whatever an unexpected exit left mid-session.
+        scope.launch(Dispatchers.IO) { recoverAbandonedSessions() }
+    }
+
+    /**
+     * Settles conversations the app died in the middle of: the WAV is repaired
+     * and its duration read, the transcript saved so far becomes the note's
+     * text, and the note is marked done. A session that never got any words is
+     * dropped along with its audio. Nothing is transcribed and nothing is
+     * queued; running it again finds no RECORDING notes and does nothing.
+     */
+    fun recoverAbandonedSessions() {
+        for (abandoned in abandonedAtStartup) {
+            val note = store.note(abandoned.id) ?: continue
+            if (note.status != TranscriptionStatus.RECORDING) continue
+            val audio = store.audioFile(note)
+            val duration = audio?.let { runCatching { WavFile.repair(it) }.getOrDefault(0.0) } ?: 0.0
+            val partial = note.partialText
+            if (partial.isNullOrBlank()) {
+                // Nothing was said before the app died: there is no conversation to keep.
+                store.delete(note.id)
+            } else {
+                store.update(note.id) { current ->
+                    current
+                        .withTranscription(partial, RevisionSource.TRANSCRIPTION, "Conversation", null)
+                        .copy(
+                            status = TranscriptionStatus.DONE,
+                            durationSeconds = duration,
+                            partialText = null,
+                            lastError = null,
+                        )
+                }
+            }
+        }
     }
 
     // region Engine

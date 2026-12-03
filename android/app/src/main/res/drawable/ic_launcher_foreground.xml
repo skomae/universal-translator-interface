@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Universal: a speech-bubble globe. Filled so it stays legible at 48dp;
+     the meridians are cut in the icon's background colour. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- The globe -->
+    <path
+        android:fillColor="#8AB4FF"
+        android:pathData="M54,26 C69.46,26 82,38.54 82,54 C82,69.46 69.46,82 54,82 C38.54,82 26,69.46 26,54 C26,38.54 38.54,26 54,26 Z" />
+
+    <!-- The speech tail -->
+    <path
+        android:fillColor="#8AB4FF"
+        android:pathData="M42,74 L33,87 L54,81 Z" />
+
+    <!-- Meridian -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M54,26 C63,36 63,72 54,82 C45,72 45,36 54,26 Z"
+        android:strokeColor="#0B1220"
+        android:strokeWidth="3.5" />
+
+    <!-- Equator -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M26,54 L82,54"
+        android:strokeColor="#0B1220"
+        android:strokeWidth="3.5" />
+</vector>

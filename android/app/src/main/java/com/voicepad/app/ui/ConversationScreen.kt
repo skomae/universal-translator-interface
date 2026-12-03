@@ -44,17 +44,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.ViewAgenda
-import androidx.compose.material.icons.filled.VerticalSplit
-import androidx.compose.material.icons.filled.ViewColumn
-import androidx.compose.material.icons.automirrored.filled.Subject
-import androidx.compose.material.icons.automirrored.filled.ViewList
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import android.widget.Toast
 import androidx.compose.ui.res.stringResource
@@ -144,6 +139,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
     val speechState by conversation.speech.state.collectAsStateWithLifecycle()
     val glassesState by glasses.status.collectAsStateWithLifecycle()
     var showSettings by remember { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
     var showModels by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<Side?>(null) }
     val context = LocalContext.current
@@ -161,7 +157,8 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
     }
 
     // There is nowhere else to go, so back pauses listening rather than hiding the screen.
-    BackHandler(enabled = state.listening) { conversation.toggleListening() }
+    // (While the history covers it, back belongs to the history.)
+    BackHandler(enabled = state.listening && !showHistory) { conversation.toggleListening() }
     // Nobody should have to tap the screen to keep it awake mid-conversation.
     val view = LocalView.current
     DisposableEffect(Unit) {
@@ -199,11 +196,8 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
                 conversation.setAutoSpeak(on)
                 Toast.makeText(context, if (on) "Reading translations aloud" else "Not reading aloud", Toast.LENGTH_SHORT).show()
             },
-            onCycleLayout = {
-                val layout = conversation.cycleLayout()
-                Toast.makeText(context, layout.label, Toast.LENGTH_SHORT).show()
-            },
             onSetLayout = conversation::setLayout,
+            onHistory = { showHistory = true },
             onDismissMessage = conversation::dismissMessage,
             onRetryModels = { conversation.retryModels(); if (hostState.engineStatus is EngineStatus.Failed) host.loadEngine() },
             onUseEngine = host::setEngineChoice,
@@ -258,6 +252,8 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
                 }
             }
         }
+        // Full-screen over the conversation, so the strip's History button always lands here.
+        if (showHistory) HistoryScreen(host.store, onClose = { showHistory = false })
     }
     }
 
@@ -282,6 +278,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
             onChangeModel = { showModels = true },
             onToggleGlasses = setGlasses,
             onLookForGlasses = lookForGlasses,
+            onOpenHistory = { showSettings = false; showHistory = true },
             onDismiss = { showSettings = false },
         )
     }
@@ -617,9 +614,9 @@ internal fun ControlStrip(
     onDismissMessage: () -> Unit,
     onRetryModels: () -> Unit,
     onUseEngine: (EngineChoice) -> Unit,
-    onCycleLayout: () -> Unit = {},
     onSetLayout: (ConversationLayout) -> Unit = {},
     onToggleSpeak: () -> Unit = {},
+    onHistory: () -> Unit = {},
     glasses: GlassesStatus = GlassesStatus.Off,
     onToggleGlasses: () -> Unit = {},
     onLookForGlasses: () -> Unit = {},
@@ -644,19 +641,7 @@ internal fun ControlStrip(
             if (narrow) languages(Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
                 IconButton(onClick = onClose) { Icon(Icons.Default.Close, contentDescription = "Stop listening") }
-                val layoutButton = @Composable {
-                    // Tap to cycle through the layouts; the settings sheet picks one outright.
-                    IconButton(
-                        onClick = onCycleLayout,
-                        modifier = Modifier.size(40.dp).semantics {
-                            contentDescription = "Layout: ${state.layout.label}. Tap for the next one."
-                        },
-                    ) {
-                        Icon(layoutIcon(state.layout), contentDescription = null)
-                    }
-                }
                 if (narrow) {
-                    layoutButton()
                     Spacer(Modifier.weight(1f))
                 } else {
                     languages(Modifier.weight(1f))
@@ -693,21 +678,17 @@ internal fun ControlStrip(
                 }
                 Spacer(Modifier.width(2.dp))
                 if (state.listening && state.recordingChannels > 1) ChannelMeters(levels)
-                if (narrow) Spacer(Modifier.weight(1f)) else layoutButton()
+                if (narrow) Spacer(Modifier.weight(1f))
+                // The conversations kept on this phone (the layout is picked in settings).
+                IconButton(onClick = onHistory, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Default.History, contentDescription = "History")
+                }
                 IconButton(onClick = onSettings, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Settings, contentDescription = "Conversation settings") }
             }
             }
             }
         }
     }
-}
-
-private fun layoutIcon(layout: ConversationLayout): ImageVector = when (layout) {
-    ConversationLayout.SUBTITLE -> Icons.AutoMirrored.Filled.Subject
-    ConversationLayout.FACE_TO_FACE -> Icons.Default.ViewAgenda
-    ConversationLayout.FACE_TO_FACE_SIDEWAYS -> Icons.Default.VerticalSplit
-    ConversationLayout.SIDE_BY_SIDE -> Icons.Default.ViewColumn
-    ConversationLayout.TRANSCRIPT -> Icons.AutoMirrored.Filled.ViewList
 }
 
 @Composable
@@ -967,6 +948,7 @@ private fun ConversationSettingsSheet(
     onChangeModel: () -> Unit,
     onToggleGlasses: (Boolean) -> Unit,
     onLookForGlasses: () -> Unit,
+    onOpenHistory: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val settings = state.settings
@@ -974,6 +956,8 @@ private fun ConversationSettingsSheet(
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
             Text("Conversation", style = MaterialTheme.typography.titleMedium)
+            HistoryRowInSettings(onOpenHistory)
+            HorizontalDivider()
 
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
                 Text("Text size", Modifier.weight(1f))
