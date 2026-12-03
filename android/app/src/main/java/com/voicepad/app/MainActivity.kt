@@ -50,6 +50,8 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_AUDIO_DIR = "audiodir"
         /** Debug-only extra: `--es engine WHISPER_TURBO` forces the speech model, for testing. */
         const val EXTRA_ENGINE = "engine"
+        /** Debug-only extra: `--es switchtest <dir>` replays WAV pairs through the re-cut. */
+        const val EXTRA_SWITCH_DIR = "switchtest"
         /** This fork translates into English: the reader's side is fixed. */
         const val MY_LANGUAGE = "en"
     }
@@ -89,6 +91,11 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.DEBUG && intent?.hasExtra(EXTRA_AUDIO_DIR) == true) {
             val name = intent?.getStringExtra(EXTRA_AUDIO_DIR).orEmpty()
             getExternalFilesDir(null)?.let { root -> conversation.runAudioTests(java.io.File(root, name)) }
+        }
+        // ... and `--es switchtest swtests` replays pairs of clips through the re-cut.
+        if (BuildConfig.DEBUG && intent?.hasExtra(EXTRA_SWITCH_DIR) == true) {
+            val name = intent?.getStringExtra(EXTRA_SWITCH_DIR).orEmpty()
+            getExternalFilesDir(null)?.let { root -> conversation.runSwitchTests(java.io.File(root, name)) }
         }
         setContent {
             val state by host.state.collectAsStateWithLifecycle()

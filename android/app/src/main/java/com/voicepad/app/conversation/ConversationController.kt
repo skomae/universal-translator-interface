@@ -467,9 +467,74 @@ class ConversationController(
     // region Audio tests
 
     /**
-     * Debug only — `adb shell am start ... --es audiodir langtest` transcribes every
-     * WAV in that folder under the app's external files dir and logs the result, so
-     * known recordings can be checked without a microphone in the room.
+     * Debug only — `--es switchtest <dir>` replays pairs of WAVs through the language-switch
+     * cut: each pair is joined with a short silence where the clips met, and both halves are
+     * listened to in their own language, exactly as the live re-cut does.
+     */
+    fun runSwitchTests(dir: File) {
+        if (!BuildConfig.DEBUG) return
+        scope.launch {
+            val report = File(dir.parentFile, "switch-results.txt").apply { writeText("") }
+            fun log(line: String) {
+                android.util.Log.i("SWITCHTEST", line)
+                report.appendText(line + "\n")
+            }
+            val files = dir.listFiles { f -> f.isFile && f.extension.equals("wav", true) }
+                ?.sortedBy { it.name }.orEmpty()
+            var waited = 0
+            while (!host.isEngineReady && waited < 120_000) {
+                delay(500)
+                waited += 500
+            }
+            log("engine=${host.state.value.activeEngine} pairs=${files.size / 2}")
+            val recut = SwitchRecut { samples, hint ->
+                host.transcribeForConversation(samples, hint)?.text
+            }
+            for (i in 0 until files.size - 1 step 2) {
+                val a = WavFile.read(files[i]) ?: continue
+                val b = WavFile.read(files[i + 1]) ?: continue
+                val aText = runCatching { host.transcribeForConversation(a) }.getOrNull()?.text?.trim().orEmpty()
+                val bTranscript = runCatching { host.transcribeForConversation(b) }.getOrNull()
+                val bText = bTranscript?.text?.trim().orEmpty()
+                val aLanguage = ConversationDetect.language(
+                    null, translator.languageCandidates(aText), aText, settings.theirLanguage,
+                )
+                val bLanguage = ConversationDetect.language(
+                    bTranscript?.language, translator.languageCandidates(bText), bText, settings.theirLanguage,
+                )
+                // The clips as the recorder would hold them: second one right after the first.
+                val union = a + FloatArray(SR * 15 / 100) + b
+                val started = System.currentTimeMillis()
+                val split = runCatching {
+                    recut.split(
+                        union,
+                        join = a.size + SR * 15 / 100,
+                        previousLanguage = aLanguage,
+                        newLanguage = bLanguage,
+                        syllables = LanguageCut.syllables(bText),
+                        newDurationSeconds = b.size / SR.toFloat(),
+                    )
+                }.getOrNull()
+                val took = System.currentTimeMillis() - started
+                log("${files[i].name}+${files[i + 1].name}|$aLanguage->$bLanguage|ms=$took")
+                log("  A: $aText")
+                log("  B: $bText")
+                if (split == null) {
+                    log("  SPLIT: none")
+                } else {
+                    val seconds = split.cut / SR.toFloat()
+                    log("  LEFT  (${"%.2f".format(seconds)}s, pause=${split.quiet}): ${split.leftText}")
+                    log("  RIGHT: ${split.rightText}")
+                }
+            }
+            log("DONE")
+        }
+    }
+
+    /**
+     * Debug only — `--es audiodir <dir>` transcribes every WAV in that folder under the
+     * app's external files dir and logs the result, so known recordings can be checked
+     * without a microphone in the room.
      */
     fun runAudioTests(dir: File) {
         if (!BuildConfig.DEBUG) return
@@ -976,30 +1041,23 @@ class ConversationController(
         ) {
             val unionStart = maxOf(0, previous.start - PAD)
             val unionAudio = recorder.channelSamples(channel, unionStart, span.end + PAD)
-            val unionSeconds = unionAudio.size / SR.toFloat()
-            // A couple of words of the new language, at the speed of this clip.
-            val rate = (span.end - span.start) / SR.toFloat() / LanguageCut.syllables(turnText)
-            val absorbed = (rate * 4).coerceIn(0.3f, 1.4f)
-            val estimate = ((previous.end - unionStart) / SR.toFloat() - absorbed) / unionSeconds
-            val split = LanguageCut.find(unionAudio, estimate)
-            val halves = split?.let {
-                runCatching {
-                    host.transcribeForConversation(unionAudio.copyOfRange(0, it.index), previous.language) to
-                        host.transcribeForConversation(unionAudio.copyOfRange(it.index, unionAudio.size), language)
-                }.getOrNull()
-            }
-            val leftText = halves?.first?.text?.trim().orEmpty()
-            val rightText = halves?.second?.text?.trim().orEmpty()
-            val leftFits = leftText.isNotEmpty() &&
-                ConversationDetect.byScript(leftText).let { it == null || it == previous.language }
-            val rightFits = rightText.isNotEmpty() &&
-                ConversationDetect.byScript(rightText).let { it == null || it == language }
-            if (split != null && leftFits && rightFits) {
+            val recut = SwitchRecut { samples, hint -> host.transcribeForConversation(samples, hint)?.text }
+            val split = runCatching {
+                recut.split(
+                    unionAudio,
+                    join = previous.end - unionStart,
+                    previousLanguage = previous.language,
+                    newLanguage = language,
+                    syllables = LanguageCut.syllables(turnText),
+                    newDurationSeconds = (span.end - span.start) / SR.toFloat(),
+                )
+            }.getOrNull()
+            if (split != null) {
                 // Two turns, each half in its own language.
                 val left = previous.copy(
-                    text = leftText,
-                    end = unionStart + split.index,
-                    romanization = translator.romanize(previous.language, leftText),
+                    text = split.leftText,
+                    end = unionStart + split.cut,
+                    romanization = translator.romanize(previous.language, split.leftText),
                     translation = null,
                     translationFailed = false,
                     untranslatable = false,
@@ -1011,8 +1069,8 @@ class ConversationController(
                     st.copy(turns = st.turns.map { if (it.id == left.id) left else it }, live = null)
                 }
                 translate(left.id)
-                turnText = rightText
-                turnStart = unionStart + split.index
+                turnText = split.rightText
+                turnStart = unionStart + split.cut
                 wasSplit = true
             } else {
                 // No usable gap: treat the whole stretch as one phrase in the new language.
