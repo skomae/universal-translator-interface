@@ -466,24 +466,29 @@ class ConversationController(
     fun runAudioTests(dir: File) {
         if (!BuildConfig.DEBUG) return
         scope.launch {
+            val report = File(dir.parentFile, "test-results.txt").apply { writeText("") }
+            fun log(line: String) {
+                android.util.Log.i("TESTAUDIO", line)
+                report.appendText(line + "\n")
+            }
             val files = dir.listFiles { f -> f.isFile && f.extension.equals("wav", true) }
                 ?.sortedBy { it.name }.orEmpty()
-            android.util.Log.i("TESTAUDIO", "engine=${host.state.value.activeEngine} files=${files.size}")
+            log("engine=${host.state.value.activeEngine} files=${files.size}")
             var waited = 0
             while (!host.isEngineReady && waited < 120_000) {
                 delay(500)
                 waited += 500
             }
-            android.util.Log.i("TESTAUDIO", "ready=${host.isEngineReady} engine=${host.state.value.activeEngine}")
+            log("ready=${host.isEngineReady} engine=${host.state.value.activeEngine}")
             for (f in files) {
                 val samples = WavFile.read(f)
                 if (samples.isEmpty()) {
-                    android.util.Log.i("TESTAUDIO", "${f.name}|EMPTY")
+                    log("${f.name}|EMPTY")
                     continue
                 }
                 val transcript = runCatching { host.transcribeForConversation(samples) }.getOrNull()
                 if (transcript == null) {
-                    android.util.Log.i("TESTAUDIO", "${f.name}|ERROR")
+                    log("${f.name}|ERROR")
                     continue
                 }
                 val text = transcript.text.trim()
@@ -491,16 +496,13 @@ class ConversationController(
                     transcript.language, translator.languageCandidates(text), text, settings.theirLanguage,
                 )
                 val roman = translator.romanize(language, text)
-                android.util.Log.i(
-                    "TESTAUDIO",
-                    "${f.name}|model=${transcript.language}|lang=$language|${text.replace('\n', ' ')}|roman=$roman",
-                )
+                log("${f.name}|model=${transcript.language}|lang=$language|${text.replace('\n', ' ')}|roman=$roman")
                 if (language != "en" && text.isNotEmpty()) {
                     val translated = runCatching { translator.translate(text, language) }.getOrNull()
-                    android.util.Log.i("TESTAUDIO", "${f.name}|EN|${translated?.english ?: "NO_PACK"}")
+                    log("${f.name}|EN|${translated?.english ?: "NO_PACK"}")
                 }
             }
-            android.util.Log.i("TESTAUDIO", "DONE")
+            log("DONE")
         }
     }
 
