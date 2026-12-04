@@ -53,7 +53,16 @@ jobs:
           fi
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "UNIVERSAL_VERSION_NAME=$name" >> "$GITHUB_ENV"
-          echo "UNIVERSAL_VERSION_CODE=${{ github.run_number }}" >> "$GITHUB_ENV"
+          # versionCode must be monotonic and derived from the version, so a
+          # real release always outranks ad-hoc/bench builds (the old
+          # github.run_number value was tiny and got outranked by a 990001 bench
+          # build, blocking normal updates). X.Y.Z -> X*1_000_000 + Y*1_000 + Z.
+          if [[ "$name" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            code=$(( ${BASH_REMATCH[1]} * 1000000 + ${BASH_REMATCH[2]} * 1000 + ${BASH_REMATCH[3]} ))
+          else
+            code=${{ github.run_number }}
+          fi
+          echo "UNIVERSAL_VERSION_CODE=$code" >> "$GITHUB_ENV"
 
       - name: Set up release signing
         id: signing
