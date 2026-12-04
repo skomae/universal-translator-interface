@@ -10,3 +10,7 @@
 # Fork work, not shipped
 .trash/
 screenshots/
+
+# Bundled ASR model (563 MB) is fetched at build time by CI with
+# -PbundleModel=true, never committed.
+android/app/src/main/assets/models/

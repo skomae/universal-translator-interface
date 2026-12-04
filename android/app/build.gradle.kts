@@ -46,7 +46,30 @@ val downloadSileroVad by tasks.registering {
     }
 }
 
-tasks.named("preBuild") { dependsOn(downloadSherpaOnnx, downloadSileroVad) }
+// The universal Whisper model bundled into the release APK so a fresh install
+// in a network-restricted place (China, a de-Googled phone) transcribes with no
+// download at all. 563 MB, so it is only fetched when -PbundleModel=true is
+// passed (CI does); local debug builds stay small and quick, and install()
+// falls back to the download URL when the asset is absent.
+val bundleAsrModel = (findProperty("bundleModel") as String?)?.toBoolean() ?: false
+val bundledAsrArchive = "sherpa-onnx-whisper-turbo.tar.bz2"
+val bundledAsrModel = layout.projectDirectory.file("src/main/assets/models/$bundledAsrArchive")
+val downloadBundledAsrModel by tasks.registering {
+    description = "Fetches the universal ASR model into assets for offline first run."
+    val target = bundledAsrModel.asFile
+    outputs.file(target)
+    onlyIf { bundleAsrModel && !target.exists() }
+    doLast {
+        target.parentFile.mkdirs()
+        val url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$bundledAsrArchive"
+        logger.lifecycle("Downloading $url")
+        val tmp = File(target.path + ".part")
+        URI(url).toURL().openStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
+        tmp.renameTo(target)
+    }
+}
+
+tasks.named("preBuild") { dependsOn(downloadSherpaOnnx, downloadSileroVad, downloadBundledAsrModel) }
 
 // Release signing comes from environment variables (set by CI from repo
 // secrets). Without them the release build falls back to the debug key.
@@ -109,6 +132,10 @@ android {
         // sherpa-onnx loads its native libraries from nativeLibraryDir.
         jniLibs.useLegacyPackaging = true
     }
+
+    // The bundled .tar.bz2 is already compressed: keep it raw in the APK so it
+    // streams straight to the unpacker and openFd() reports its true size.
+    androidResources { noCompress += "bz2" }
 }
 
 kotlin {

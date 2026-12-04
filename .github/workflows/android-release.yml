@@ -82,7 +82,7 @@ jobs:
         run: ./gradlew testDebugUnitTest --no-daemon
 
       - name: Build release APK
-        run: ./gradlew assembleRelease --no-daemon
+        run: ./gradlew assembleRelease -PbundleModel=true --no-daemon
 
       - name: Check the APK is signed with the release key
         if: steps.signing.outputs.signed == 'true'
@@ -119,5 +119,5 @@ jobs:
           body: |
             Android APK for Universal Translator Interface ${{ steps.version.outputs.name }}. Download `UniversalTranslator-${{ steps.version.outputs.name }}.apk` below and open it on your phone (allow installs from this source when asked).
 
-            Everything runs on the phone: speech recognition, translation and text to speech. The speech models download once, on first use, over Wi-Fi; after that the app works with no network.
+            Everything runs on the phone: speech recognition, translation and text to speech. The universal speech model is bundled in this APK, so the first conversation needs no network at all; extra models and translation packs download once, on first use, over Wi-Fi.
             ${{ steps.signing.outputs.signed == 'false' && '> **Note:** this build is signed with a temporary debug key. Uninstall any earlier build before installing it.' || '' }}

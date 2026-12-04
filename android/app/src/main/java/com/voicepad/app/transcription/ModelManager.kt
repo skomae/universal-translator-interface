@@ -64,6 +64,35 @@ class ModelManager(private val context: Context) {
         target.deleteRecursively()
         target.mkdirs()
 
+        // Bundled in the APK? Unpack straight from assets: a fresh install then
+        // needs no network at all (the release APK ships the universal model).
+        val assetPath = "models/$archive.tar.bz2"
+        val assetFd = runCatching { context.assets.openFd(assetPath) }.getOrNull()
+        if (assetFd != null) {
+            val total = runCatching { assetFd.length }.getOrDefault(0L)
+            val counting = CountingInputStream(context.assets.open(assetPath).buffered(1 shl 16)) { read ->
+                if (total > 0) progress((read.toDouble() / total).coerceAtMost(0.999))
+            }
+            try {
+                TarArchiveInputStream(BZip2CompressorInputStream(counting)).use { tar ->
+                    while (true) {
+                        ensureActive()
+                        val entry = tar.nextEntry ?: break
+                        if (entry.isDirectory) continue
+                        val name = entry.name.substringAfterLast('/')
+                        if (!keep(name)) continue
+                        File(target, name).outputStream().use { tar.copyTo(it, 1 shl 16) }
+                    }
+                }
+            } finally {
+                assetFd.close()
+            }
+            File(target, ".complete").writeText(archive)
+            folder.saveLater("models/$archive", target)
+            progress(1.0)
+            return@withContext
+        }
+
         val connection = URL(url).openConnection() as HttpURLConnection
         connection.instanceFollowRedirects = true
         connection.connectTimeout = 30_000
