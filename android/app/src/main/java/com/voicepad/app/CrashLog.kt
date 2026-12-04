@@ -18,6 +18,9 @@ import java.util.Locale
  * crash or an app-not-responding.
  */
 object CrashLog {
+    /** The system reclaimed memory: a low-memory close, the OOM signal. */
+    const val LOW_MEMORY_KIND = "Closed for low memory"
+
     private fun file(context: Context) = File(context.filesDir, "last-crash.txt")
     private var version = "?"
 
@@ -51,7 +54,7 @@ object CrashLog {
                 ApplicationExitInfo.REASON_CRASH_NATIVE -> "Native crash"
                 ApplicationExitInfo.REASON_ANR -> "Not responding (ANR)"
                 ApplicationExitInfo.REASON_CRASH -> "Crash"
-                ApplicationExitInfo.REASON_LOW_MEMORY -> "Closed for low memory"
+                ApplicationExitInfo.REASON_LOW_MEMORY -> LOW_MEMORY_KIND
                 else -> return
             }
             // A Java crash already wrote its own, fuller report.
@@ -101,6 +104,10 @@ object CrashLog {
 
     /** The report from the last unexpected close, if it hasn't been dismissed. */
     fun pending(context: Context): String? = file(context).takeIf { it.exists() }?.readText()
+
+    /** True when the last unexpected close was the system reclaiming memory. */
+    fun pendingIsLowMemory(context: Context): Boolean =
+        pending(context)?.contains(LOW_MEMORY_KIND) == true
 
     fun clear(context: Context) { file(context).delete() }
 }

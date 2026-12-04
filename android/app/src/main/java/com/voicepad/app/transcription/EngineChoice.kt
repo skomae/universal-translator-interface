@@ -84,6 +84,12 @@ enum class EngineChoice(
     /** Hears languages from all over, not only one region: the multilingual Whispers. */
     val hearsTheWorld: Boolean get() = this == WHISPER_SMALL || this == WHISPER_TURBO
 
+    /** Too heavy for a weak device: the large Whisper models, Parakeet, and the Auto that wraps it. */
+    val tooHeavyForLite: Boolean get() = this in HEAVY_FOR_LITE
+
+    /** Native inference heavy enough to be worth crash-guarding (large Whisper models, Parakeet). */
+    val heavyNative: Boolean get() = this in HEAVY_NATIVE
+
     /** Whether this model understands speech in [language] (a code like "zh"). */
     fun understands(language: String): Boolean = when (this) {
         PARAKEET_V3 -> language in PARAKEET_V3_LANGUAGES
@@ -101,12 +107,26 @@ enum class EngineChoice(
         )
         private val EAST_ASIAN_AND_ENGLISH = setOf("en", "zh", "yue", "ja", "ko")
 
+        /** Models too heavy for a Lite (weak-hardware) device. */
+        val HEAVY_FOR_LITE = setOf(WHISPER_TURBO, WHISPER_SMALL, AUTO_ASIAN, PARAKEET_V3)
+
+        /** Models whose native inference is heavy enough to be crash-guarded. */
+        val HEAVY_NATIVE = setOf(WHISPER_TURBO, WHISPER_SMALL, PARAKEET_V3)
+
         /**
          * The model to use for a conversation between [a] and [b]: the
          * fastest one that understands both, preferring one already
-         * downloaded ([installed]) over a download.
+         * downloaded ([installed]) over a download. On a [CapabilityTier.LITE]
+         * device the heavy models are never chosen: SenseVoice covers the
+         * East-Asian + English set, the small English Whispers cover English.
          */
-        fun recommendedFor(a: String, b: String, installed: Set<EngineChoice> = emptySet()): EngineChoice {
+        fun recommendedFor(a: String, b: String, installed: Set<EngineChoice> = emptySet(), tier: CapabilityTier = CapabilityTier.FULL): EngineChoice {
+            if (tier == CapabilityTier.LITE) {
+                val order = listOf(SENSE_VOICE, WHISPER_BASE_EN, WHISPER_TINY_EN, WHISPER_SMALL_EN, PARAKEET_V2)
+                val fitting = order.filter { it.understands(a) && it.understands(b) }
+                // A European pair has no light model; fall back to SenseVoice and let the UI say so.
+                return fitting.firstOrNull { it in installed } ?: fitting.firstOrNull() ?: SENSE_VOICE
+            }
             // Auto Asian adds Parakeet for better English; without English, SenseVoice alone is enough.
             val asian = if (a == "en" || b == "en") listOf(AUTO_ASIAN, SENSE_VOICE) else listOf(SENSE_VOICE, AUTO_ASIAN)
             val order = listOf(PARAKEET_V3) + asian + listOf(WHISPER_SMALL, WHISPER_TURBO)

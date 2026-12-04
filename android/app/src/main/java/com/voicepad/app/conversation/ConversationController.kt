@@ -9,6 +9,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import com.voicepad.app.BuildConfig
 import com.voicepad.app.CrashGuard
+import com.voicepad.app.CrashLog
 import com.voicepad.app.TranslatorHost
 import com.voicepad.app.audio.AudioRecorder
 import com.voicepad.app.data.Note
@@ -21,6 +22,8 @@ import com.voicepad.app.data.withTranscription
 import com.voicepad.app.glasses.GlassesController
 import com.voicepad.app.glasses.GlassesScope
 import com.voicepad.app.transcription.ChunkPlanner.Span
+import com.voicepad.app.transcription.CapabilityDetector
+import com.voicepad.app.transcription.CapabilityTier
 import com.voicepad.app.transcription.EnglishTranslator
 import com.voicepad.app.transcription.LanguageTags
 import com.voicepad.app.transcription.TranslationEngine
@@ -109,6 +112,8 @@ class ConversationController(
         val glasses: Boolean = false,
         /** What the glasses show: the other person only, or both sides. */
         val glassesScope: GlassesScope = GlassesScope.THEM,
+        /** FULL runs the large speech models; LITE drops to SenseVoice for weak hardware. */
+        val capabilityTier: CapabilityTier = CapabilityTier.FULL,
     ) {
         val pair: Pair<String, String> get() = myLanguage to theirLanguage
     }
@@ -251,6 +256,7 @@ class ConversationController(
         glasses = prefs.getBoolean("glasses", false),
         glassesScope = prefs.getString("glassesScope", null)?.let { runCatching { GlassesScope.valueOf(it) }.getOrNull() }
             ?: GlassesScope.THEM,
+        capabilityTier = CapabilityDetector.current(context),
     )
 
     private fun saveSettings(s: Settings) = prefs.edit {
@@ -372,6 +378,11 @@ class ConversationController(
      * than silently transcribing Bulgarian as Russian.
      */
     private fun ensureEngineFitsMode() {
+        // Lite never runs the heavy models: drop to SenseVoice.
+        if (settings.capabilityTier == CapabilityTier.LITE) {
+            if (host.state.value.activeEngine.tooHeavyForLite) host.setEngineChoice(EngineChoice.SENSE_VOICE)
+            return
+        }
         if (settings.mode != ConversationMode.UNIVERSAL) return
         val s = host.state.value
         if (s.activeEngine.hearsTheWorld) return
@@ -446,6 +457,19 @@ class ConversationController(
     }
 
     fun setGlassesScope(scope: GlassesScope) { changeSettings { it.copy(glassesScope = scope) } }
+
+    /**
+     * Overrides the hardware tier: FULL runs the large models, LITE drops to
+     * SenseVoice. Re-enabling FULL clears the RTF window so a fresh start
+     * doesn't immediately re-lock.
+     */
+    fun setCapabilityTier(tier: CapabilityTier) {
+        if (tier == settings.capabilityTier) return
+        CapabilityDetector.set(context, tier)
+        if (tier == CapabilityTier.FULL) CapabilityDetector.resetRtf()
+        changeSettings { it.copy(capabilityTier = tier) }
+        if (_state.value.visible) ensureEngineFitsMode()
+    }
 
     /** Starts or stops the glasses' view of the conversation; on, it connects them if they aren't yet. */
     private fun applyGlasses() {
@@ -780,6 +804,16 @@ class ConversationController(
     init {
         // The translator reads the engine choice the same way the UI does.
         translator.translationEngine = settings.translationEngine
+        // A low-memory close while the heavy model was in use is the same
+        // downgrade trigger as a crash during heavy transcription: surface the
+        // same "Use the smaller SenseVoice model" prompt.
+        if (CrashLog.pendingIsLowMemory(context) &&
+            settings.capabilityTier == CapabilityTier.FULL &&
+            host.state.value.activeEngine.tooHeavyForLite
+        ) {
+            CrashGuard.report(CrashGuard.Risky.HEAVY_ASR)
+            _state.update { it.copy(crashedDuring = CrashGuard.crashedDuring) }
+        }
         scope.launch {
             speech.state.map { it.playing }.distinctUntilChanged().collect { playing ->
                 if (session == null) return@collect
@@ -816,6 +850,7 @@ class ConversationController(
             CrashGuard.Risky.OUTER_SCREEN -> changeSettings { it.copy(coverScreen = false) }
             CrashGuard.Risky.LOCAL_VOICE -> speech.setUseLocalVoices(false)
             CrashGuard.Risky.LOCAL_LLM -> Unit // no on-device LLM in this build
+            CrashGuard.Risky.HEAVY_ASR -> setCapabilityTier(CapabilityTier.LITE)
         }
         if (!_state.value.visible) return
         if (risky == CrashGuard.Risky.VOICE_ID && settings.identifyVoices) ensureVoiceModel()
@@ -1064,6 +1099,25 @@ class ConversationController(
         translate(id)
     }
 
+    /**
+     * Feeds a finished turn's transcription speed to the hardware detector:
+     * RTF = elapsed / audio duration. If the running model can't keep up with
+     * live speech (rolling RTF over the last few turns), drop to Lite mode.
+     */
+    private fun recordRtf(samples: FloatArray, elapsedMs: Long) {
+        if (settings.capabilityTier != CapabilityTier.FULL) return
+        val audioMs = samples.size * 1000.0 / SR
+        if (audioMs <= 0.0) return
+        val rtf = elapsedMs / audioMs
+        val engine = host.state.value.activeEngine
+        if (CapabilityDetector.recordRtf(engine, rtf)) {
+            CapabilityDetector.set(context, CapabilityTier.LITE)
+            changeSettings { it.copy(capabilityTier = CapabilityTier.LITE) }
+            showMessage("${engine.shortName} can't keep up on this device — switched to Lite mode (SenseVoice).")
+            ensureEngineFitsMode()
+        }
+    }
+
     private suspend fun finishUtterance(s: Session, channel: Int, span: Span, final: Boolean) {
         if (isEcho(span)) return
         if (multiChannel) {
@@ -1073,7 +1127,9 @@ class ConversationController(
             if (!ChannelAttribution.owns(levels, channel)) return
         }
         val audio = recorder.channelSamples(channel, maxOf(0, span.start - PAD), span.end + PAD)
+        val started = SystemClock.elapsedRealtime()
         val transcript = host.transcribeForConversation(audio)
+        recordRtf(audio, SystemClock.elapsedRealtime() - started)
         val text = transcript.text.trim()
         if (text.isEmpty()) return
 

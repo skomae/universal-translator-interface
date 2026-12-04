@@ -130,6 +130,7 @@ import com.voicepad.app.glasses.GlassesScreen
 import com.voicepad.app.glasses.GlassesStatus
 import com.voicepad.app.transcription.DeviceRomanizer
 import com.voicepad.app.transcription.TranslationEngine
+import com.voicepad.app.transcription.CapabilityTier
 import com.voicepad.app.transcription.EngineChoice
 import com.voicepad.app.transcription.LanguageTags
 import kotlinx.coroutines.delay
@@ -342,7 +343,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
     if (showModels) {
         SpeechModelSheet(
             selected = hostState.activeEngine,
-            recommended = EngineChoice.recommendedFor(settings.myLanguage, settings.theirLanguage, hostState.installedEngines),
+            recommended = EngineChoice.recommendedFor(settings.myLanguage, settings.theirLanguage, hostState.installedEngines, settings.capabilityTier),
             installed = hostState.installedEngines,
             onSelect = { host.setEngineChoice(it); showModels = false },
             onDismiss = { showModels = false },
@@ -1133,7 +1134,7 @@ private fun StatusLines(
         val engine = hostState.activeEngine
         val missing = listOf(settings.myLanguage, settings.theirLanguage).filterNot(engine::understands)
         if (missing.isNotEmpty()) {
-            val recommended = EngineChoice.recommendedFor(settings.myLanguage, settings.theirLanguage, hostState.installedEngines)
+            val recommended = EngineChoice.recommendedFor(settings.myLanguage, settings.theirLanguage, hostState.installedEngines, settings.capabilityTier)
             add {
                 StatusText(
                     "${engine.shortName} doesn't understand ${missing.joinToString(" or ") { LanguageNames.english(it) }}." +
@@ -1498,6 +1499,7 @@ private fun ConversationSettingsSheet(
                     OutlinedButton(onClick = { onPick(Side.THEIRS) }) { Text(LanguageNames.english(settings.theirLanguage)) }
                 }
                 if (settings.myLanguage == "en" && settings.theirLanguage == "zh" &&
+                    settings.capabilityTier == CapabilityTier.FULL &&
                     hostState.activeEngine != EngineChoice.AUTO_ASIAN
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1530,9 +1532,34 @@ private fun ConversationSettingsSheet(
 
             val engine = hostState.activeEngine
             val recommended = if (settings.mode == ConversationMode.UNIVERSAL) {
-                EngineChoice.WHISPER_TURBO
+                if (settings.capabilityTier == CapabilityTier.LITE) EngineChoice.SENSE_VOICE else EngineChoice.WHISPER_TURBO
             } else {
-                EngineChoice.recommendedFor(settings.myLanguage, settings.theirLanguage, hostState.installedEngines)
+                EngineChoice.recommendedFor(settings.myLanguage, settings.theirLanguage, hostState.installedEngines, settings.capabilityTier)
+            }
+            SectionTitle("Lite mode")
+            val lite = settings.capabilityTier == CapabilityTier.LITE
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Lite mode — this device's hardware",
+                        color = if (lite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        if (lite) {
+                            "On: runs SenseVoice — Mandarin, Cantonese, English, Japanese and Korean." +
+                                if (settings.mode == ConversationMode.UNIVERSAL) " Universal mode is limited to those languages here." else ""
+                        } else {
+                            "Off: runs the full speech model. Turn on for a slower or low-memory device."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = muted,
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Switch(
+                    checked = lite,
+                    onCheckedChange = { on -> conversation.setCapabilityTier(if (on) CapabilityTier.LITE else CapabilityTier.FULL) },
+                )
             }
             SectionTitle("Speech model")
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1546,15 +1573,24 @@ private fun ConversationSettingsSheet(
                 TextButton(onClick = onChangeModel) { Text("Change") }
             }
             if (settings.mode == ConversationMode.UNIVERSAL) {
-                Text(
-                    if (engine in MULTILINGUAL_ENGINES) "It hears languages from all over, not only this pair."
-                    else "It only hears ${engine.languages}; ${recommended.shortName} (${recommended.approximateSize}) hears any language.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (engine in MULTILINGUAL_ENGINES) muted else MaterialTheme.colorScheme.error,
-                )
-                if (engine !in MULTILINGUAL_ENGINES) {
-                    TextButton(onClick = { onUseEngine(EngineChoice.WHISPER_TURBO) }) {
-                        Text("Use ${recommended.shortName} (${recommended.sizeMb} MB)")
+                if (settings.capabilityTier == CapabilityTier.LITE) {
+                    Text(
+                        "Lite mode runs SenseVoice: Mandarin, Cantonese, English, Japanese and Korean. " +
+                            "Languages beyond those need the full model.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = muted,
+                    )
+                } else {
+                    Text(
+                        if (engine in MULTILINGUAL_ENGINES) "It hears languages from all over, not only this pair."
+                        else "It only hears ${engine.languages}; ${recommended.shortName} (${recommended.approximateSize}) hears any language.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (engine in MULTILINGUAL_ENGINES) muted else MaterialTheme.colorScheme.error,
+                    )
+                    if (engine !in MULTILINGUAL_ENGINES) {
+                        TextButton(onClick = { onUseEngine(EngineChoice.WHISPER_TURBO) }) {
+                            Text("Use ${recommended.shortName} (${recommended.sizeMb} MB)")
+                        }
                     }
                 }
             } else {

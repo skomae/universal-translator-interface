@@ -19,6 +19,7 @@ object CrashGuard {
         OUTER_SCREEN("showing the conversation on the outer screen", "Stop using it", "Keep using it"),
         LOCAL_VOICE("speaking with an on-device voice", "Use the phone's voice", "Keep on-device voices"),
         LOCAL_LLM("rewriting text with the on-device model", "Turn the LLM off", "Keep it on"),
+        HEAVY_ASR("using the large Whisper turbo speech model", "Use the smaller SenseVoice model", "Keep the large model"),
     }
 
     private const val KEY = "running"
@@ -44,6 +45,11 @@ object CrashGuard {
     /** The user answered about [risky] (or it no longer matters). */
     fun resolved(risky: Risky) {
         crashedDuring = crashedDuring - risky
+    }
+
+    /** Reports [risky] as having run when the app last closed (e.g. a low-memory close). */
+    fun report(risky: Risky) {
+        if (risky !in crashedDuring) crashedDuring = crashedDuring + risky
     }
 
     @Synchronized fun enter(risky: Risky) {

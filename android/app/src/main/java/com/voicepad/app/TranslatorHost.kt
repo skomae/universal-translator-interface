@@ -12,6 +12,7 @@ import com.voicepad.app.data.TranscriptionStatus
 import com.voicepad.app.data.withTranscription
 import com.voicepad.app.conversation.ConversationMode
 import com.voicepad.app.transcription.AutoEngine
+import com.voicepad.app.transcription.CapabilityDetector
 import com.voicepad.app.transcription.EngineChoice
 import com.voicepad.app.transcription.ModelManager
 import com.voicepad.app.transcription.SherpaEngine
@@ -87,7 +88,7 @@ class TranslatorHost(
         val conversation = context.getSharedPreferences("conversation", Context.MODE_PRIVATE)
         val pair = (conversation.getString("myLanguage", null) ?: "en") to
             (conversation.getString("theirLanguage", null) ?: "zh")
-        return EngineChoice.recommendedFor(pair.first, pair.second)
+        return EngineChoice.recommendedFor(pair.first, pair.second, tier = CapabilityDetector.current(context))
     }
 
     private val _state = MutableStateFlow(
