@@ -1,0 +1,3 @@
+# Bergamot (Marian) zh<->en models, fetched at build time by CI with
+# -PbundleModel=true, never committed. See downloadBundledBergamotModels.
+src/main/assets/bergamot/

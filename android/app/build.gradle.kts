@@ -1,4 +1,6 @@
 import java.net.URI
+import java.security.MessageDigest
+import java.util.zip.GZIPInputStream
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -69,7 +71,123 @@ val downloadBundledAsrModel by tasks.registering {
     }
 }
 
-tasks.named("preBuild") { dependsOn(downloadSherpaOnnx, downloadSileroVad, downloadBundledAsrModel) }
+// Bergamot (Marian) NMT models for fully-offline Chinese <-> English. ~121 MB
+// uncompressed, so they're fetched only when -PbundleModel=true (CI does); local
+// debug builds stay small and the runtime falls back to ML Kit when the asset
+// is absent. Files are copied from /tmp/bergamot/models when present, else
+// downloaded from the Mozilla translations registry (URLs/sha256 from
+// fetch_models.py); two config YAMLs are written alongside them.
+val bundledBergamotDir = layout.projectDirectory.dir("src/main/assets/bergamot")
+
+val bergamotConfigEnzh = """
+models:
+  - model.enzh.intgemm.alphas.bin
+vocabs:
+  - srcvocab.enzh.spm
+  - trgvocab.enzh.spm
+shortlist:
+  - lex.50.50.enzh.s2t.bin
+  - false
+beam-size: 1
+normalize: 1.0
+word-penalty: 0
+max-length-break: 128
+mini-batch-words: 1024
+workspace: 128
+max-length-factor: 2.0
+skip-cost: true
+cpu-threads: 0
+quiet: false
+quiet-translation: false
+gemm-precision: int8shiftAlphaAll
+alignment: soft
+""".trimIndent() + "\n"
+
+val bergamotConfigZhen = """
+models:
+  - model.zhen.intgemm.alphas.bin
+vocabs:
+  - vocab.zhen.spm
+  - vocab.zhen.spm
+shortlist:
+  - lex.50.50.zhen.s2t.bin
+  - false
+beam-size: 1
+normalize: 1.0
+word-penalty: 0
+max-length-break: 128
+mini-batch-words: 1024
+workspace: 128
+max-length-factor: 2.0
+skip-cost: true
+cpu-threads: 0
+quiet: false
+quiet-translation: false
+gemm-precision: int8shiftAlphaAll
+alignment: soft
+""".trimIndent() + "\n"
+
+fun sha256(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buf = ByteArray(1 shl 16)
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            digest.update(buf, 0, n)
+        }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+}
+
+val downloadBundledBergamotModels by tasks.registering {
+    description = "Fetches the Bergamot zh<->en models into assets for offline translation."
+    val target = bundledBergamotDir.asFile
+    outputs.dir(target)
+    onlyIf { bundleAsrModel }
+    doLast {
+        target.mkdirs()
+        val local = File("/tmp/bergamot/models")
+        // name -> download URL (each .gz is decompressed into the asset).
+        val files = mapOf(
+            "model.enzh.intgemm.alphas.bin" to "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-zh/cjk_split_vocab_e3B-g-FeQSyTW33DUj2Btw/exported/model.enzh.intgemm.alphas.bin.gz",
+            "srcvocab.enzh.spm" to "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-zh/cjk_split_vocab_e3B-g-FeQSyTW33DUj2Btw/exported/srcvocab.enzh.spm.gz",
+            "trgvocab.enzh.spm" to "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-zh/cjk_split_vocab_e3B-g-FeQSyTW33DUj2Btw/exported/trgvocab.enzh.spm.gz",
+            "lex.50.50.enzh.s2t.bin" to "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-zh/cjk_split_vocab_e3B-g-FeQSyTW33DUj2Btw/exported/lex.50.50.enzh.s2t.bin.gz",
+            "model.zhen.intgemm.alphas.bin" to "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/zh-en/cjk_icu_base_LQeOIbF7Sbq3XA8lsRPotw/exported/model.zhen.intgemm.alphas.bin.gz",
+            "vocab.zhen.spm" to "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/zh-en/cjk_icu_base_LQeOIbF7Sbq3XA8lsRPotw/exported/vocab.zhen.spm.gz",
+            "lex.50.50.zhen.s2t.bin" to "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/zh-en/cjk_icu_base_LQeOIbF7Sbq3XA8lsRPotw/exported/lex.50.50.zhen.s2t.bin.gz",
+        )
+        // Uncompressed sha256 for the two model files, from the registry (the
+        // vocab/lex files carry no hash there).
+        val hashes = mapOf(
+            "model.enzh.intgemm.alphas.bin" to "ce4486f728641a36269a245248dcb53405e76d96d9eba68dcb4172f29521e092",
+            "model.zhen.intgemm.alphas.bin" to "3535442962ec8f4a553cc19b206befcac689ee9cddaea44fa91e21527fc30ac2",
+        )
+        for ((name, url) in files) {
+            val dest = File(target, name)
+            if (dest.exists() && dest.length() > 0) continue
+            val localFile = File(local, name)
+            if (localFile.exists()) {
+                logger.lifecycle("Copying $name from $local")
+                localFile.copyTo(dest, overwrite = true)
+            } else {
+                logger.lifecycle("Downloading $url")
+                val tmp = File(dest.path + ".gz.part")
+                URI(url).toURL().openStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
+                GZIPInputStream(tmp.inputStream()).use { gz -> dest.outputStream().use { gz.copyTo(it) } }
+                tmp.delete()
+            }
+            hashes[name]?.let { expected ->
+                check(sha256(dest) == expected) { "Hash mismatch for $name: expected $expected, got ${sha256(dest)}" }
+            }
+        }
+        File(target, "config.enzh.yml").writeText(bergamotConfigEnzh)
+        File(target, "config.zhen.yml").writeText(bergamotConfigZhen)
+    }
+}
+
+tasks.named("preBuild") { dependsOn(downloadSherpaOnnx, downloadSileroVad, downloadBundledAsrModel, downloadBundledBergamotModels) }
 
 // Release signing comes from environment variables (set by CI from repo
 // secrets). Without them the release build falls back to the debug key.

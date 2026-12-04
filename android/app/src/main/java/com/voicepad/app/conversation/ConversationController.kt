@@ -23,6 +23,7 @@ import com.voicepad.app.glasses.GlassesScope
 import com.voicepad.app.transcription.ChunkPlanner.Span
 import com.voicepad.app.transcription.EnglishTranslator
 import com.voicepad.app.transcription.LanguageTags
+import com.voicepad.app.transcription.TranslationEngine
 import com.voicepad.app.transcription.EngineChoice
 import com.voicepad.app.transcription.SpeechDetector
 import com.voicepad.app.speech.SpeechOutput
@@ -91,6 +92,8 @@ class ConversationController(
         val openOnUnfold: Boolean = false,
         /** Read each translation aloud once its turn is finished. */
         val autoSpeak: Boolean = false,
+        /** Which engine translates: Auto, Google ML Kit, or the offline Bergamot (Chinese ↔ English). */
+        val translationEngine: TranslationEngine = TranslationEngine.AUTO,
         /**
          * Seconds a turn that sounds unfinished is held open before it's
          * translated anyway, so a pause to think doesn't cut it in two; 0 turns holding off.
@@ -239,6 +242,8 @@ class ConversationController(
         identifyVoices = prefs.getBoolean("identifyVoices", true),
         openOnUnfold = prefs.getBoolean("openOnUnfold", false),
         autoSpeak = prefs.getBoolean("autoSpeak", false),
+        translationEngine = prefs.getString("translationEngine", null)?.let { runCatching { TranslationEngine.valueOf(it) }.getOrNull() }
+            ?: TranslationEngine.AUTO,
         thinkingPause = prefs.getInt("thinkingPause", 5),
         coverScreen = prefs.getBoolean("coverScreen", true),
         coverRotation = prefs.getInt("coverRotation", 0),
@@ -258,6 +263,7 @@ class ConversationController(
         putBoolean("identifyVoices", s.identifyVoices)
         putBoolean("openOnUnfold", s.openOnUnfold)
         putBoolean("autoSpeak", s.autoSpeak)
+        putString("translationEngine", s.translationEngine.name)
         putInt("thinkingPause", s.thinkingPause)
         putBoolean("coverScreen", s.coverScreen)
         putInt("coverRotation", s.coverRotation)
@@ -408,6 +414,17 @@ class ConversationController(
         changeSettings { it.copy(autoSpeak = enabled) }
         if (!enabled) speech.stop()
     }
+
+    /** Picks which engine translates, then warms up what that engine needs. */
+    fun setTranslationEngine(engine: TranslationEngine) {
+        if (engine == settings.translationEngine) return
+        changeSettings { it.copy(translationEngine = engine) }
+        translator.translationEngine = engine
+        if (_state.value.visible) prepareTranslation()
+    }
+
+    /** Whether the fully-offline Bergamot engine can translate on this phone. */
+    val bergamotAvailable get() = translator.bergamotAvailable
 
     /** Says [turn] in [language] (its original or its translation); tapping again stops it. */
     fun speak(turn: Turn, language: String) {
@@ -761,6 +778,8 @@ class ConversationController(
     private var mutedFrom: Int? = null
 
     init {
+        // The translator reads the engine choice the same way the UI does.
+        translator.translationEngine = settings.translationEngine
         scope.launch {
             speech.state.map { it.playing }.distinctUntilChanged().collect { playing ->
                 if (session == null) return@collect

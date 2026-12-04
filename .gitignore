@@ -14,3 +14,7 @@ screenshots/
 # Bundled ASR model (563 MB) is fetched at build time by CI with
 # -PbundleModel=true, never committed.
 android/app/src/main/assets/models/
+
+# Bundled Bergamot zh<->en translation models (~121 MB), fetched at build time
+# by CI with -PbundleModel=true, never committed.
+android/app/src/main/assets/bergamot/

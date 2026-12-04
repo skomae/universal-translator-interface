@@ -129,6 +129,7 @@ import com.voicepad.app.glasses.GlassesScope
 import com.voicepad.app.glasses.GlassesScreen
 import com.voicepad.app.glasses.GlassesStatus
 import com.voicepad.app.transcription.DeviceRomanizer
+import com.voicepad.app.transcription.TranslationEngine
 import com.voicepad.app.transcription.EngineChoice
 import com.voicepad.app.transcription.LanguageTags
 import kotlinx.coroutines.delay
@@ -1512,6 +1513,21 @@ private fun ConversationSettingsSheet(
                     }
                 }
             }
+            SectionTitle("Translation engine")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TranslationEngine.entries.forEach { engine ->
+                    FilterChip(
+                        selected = settings.translationEngine == engine,
+                        onClick = { conversation.setTranslationEngine(engine) },
+                        label = { Text(translationEngineLabel(engine)) },
+                    )
+                }
+            }
+            Text(
+                translationEngineHint(settings.translationEngine, conversation.bergamotAvailable),
+                style = MaterialTheme.typography.bodySmall, color = muted,
+            )
+
             val engine = hostState.activeEngine
             val recommended = if (settings.mode == ConversationMode.UNIVERSAL) {
                 EngineChoice.WHISPER_TURBO
@@ -1711,6 +1727,23 @@ private fun ConversationSettingsSheet(
 @Composable
 private fun SectionTitle(text: String) {
     Text(text, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 16.dp, bottom = 6.dp))
+}
+
+/** Plain labels for the three translation engines. */
+private fun translationEngineLabel(engine: TranslationEngine): String = when (engine) {
+    TranslationEngine.AUTO -> "Auto"
+    TranslationEngine.BERGAMOT -> "Offline (Bergamot)"
+    TranslationEngine.MLKIT -> "Google ML Kit"
+}
+
+private fun translationEngineHint(engine: TranslationEngine, bergamotAvailable: Boolean): String = when (engine) {
+    TranslationEngine.AUTO ->
+        "Chinese ↔ English uses Google ML Kit, falling back to the fully-offline Bergamot engine when Google isn't available."
+    TranslationEngine.MLKIT ->
+        "Google ML Kit only: each language pair downloads a small pack the first time it's used."
+    TranslationEngine.BERGAMOT ->
+        if (bergamotAvailable) "Chinese ↔ English translates fully offline with Bergamot; other languages still use Google ML Kit."
+        else "Offline Chinese ↔ English isn't bundled on this phone, so Chinese still uses Google ML Kit."
 }
 
 @Composable

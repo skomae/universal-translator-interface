@@ -8,29 +8,46 @@ import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
+import com.voicepad.app.BergamotTranslator
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * On-device translation to English with Google ML Kit, plus romanisation;
- * conversation mode also uses it between any two languages.
- * Each language pair's model (~30 MB) downloads the first time it's needed;
+ * On-device translation to English with Google ML Kit (and, for Chinese ↔
+ * English, the fully-offline Bergamot engine), plus romanisation; conversation
+ * mode also uses it between any two languages.
+ *
+ * Each ML Kit pair's model (~30 MB) downloads the first time it's needed;
  * after that, translation works offline. Downloaded packs are kept in the
- * user's model folder when one is chosen (see [MlKitTranslationModels]), so
- * a reinstall doesn't download them again.
+ * user's model folder when one is chosen (see [MlKitTranslationModels]), so a
+ * reinstall doesn't download them again. The Bergamot zh↔en models are bundled
+ * assets unpacked into the files dir the first time they're used.
  */
 class EnglishTranslator(private val context: Context) {
     data class Result(val language: String?, val english: String?, val romanization: String?)
 
+    /** Which engine to use. ConversationController keeps this in sync with Settings. */
+    @Volatile
+    var translationEngine: TranslationEngine = TranslationEngine.AUTO
+
     private val languageId by lazy { LanguageIdentification.getClient() }
     private val translators = mutableMapOf<String, Translator>()
     private val romanizer = DeviceRomanizer.romanizer
+    private val bergamot = BergamotTranslator()
 
     private val restoreMutex = Mutex()
     private var restored = false
+
+    /** True when the Bergamot library loaded and its models are (or will be) available. */
+    val bergamotAvailable: Boolean by lazy {
+        BergamotTranslator.available && BergamotModels.isAvailable(context)
+    }
 
     /**
      * Copies the packs kept in the model folder back before ML Kit is first
@@ -51,21 +68,16 @@ class EnglishTranslator(private val context: Context) {
 
     /**
      * Translates [text] to English. [modelLanguage] is what the speech model
-     * reported, if anything. Returns language null/"en" with no English when
+     * reported, if anything. Returns language null/\"en\" with no English when
      * no translation is needed. Throws if translation was needed but failed.
      */
     suspend fun translate(text: String, modelLanguage: String?): Result {
-        restorePacks()
         val guess = runCatching { languageId.identifyLanguage(text).await() }.getOrNull()
         val language = LanguageTags.decide(modelLanguage, guess, text)
         if (language == null || LanguageTags.isEnglish(language)) return Result(language, null, null)
 
         val romanization = romanizer.romanize(language, text)
-        // ML Kit translates written Chinese; Cantonese text is written the same way.
-        val translator = englishClient(language)
-        translator.downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
-        savePacks()
-        val english = translator.translate(text).await()
+        val english = translateToEnglish(language, text)
         return Result(language, english, romanization)
     }
 
@@ -75,15 +87,21 @@ class EnglishTranslator(private val context: Context) {
      * with a romanisation means no pack exists for it on this phone.
      */
     suspend fun translateAs(text: String, language: String): Result {
-        restorePacks()
         if (LanguageTags.isEnglish(language)) return Result(language, null, null)
         val romanization = romanizer.romanize(language, text)
-        if (!canTranslate(language)) return Result(language, null, romanization)
-        val translator = englishClient(language)
-        translator.downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
-        savePacks()
-        return Result(language, translator.translate(text).await(), romanization)
+        val source = if (language == "yue") "zh" else language
+        // ML Kit has no pack for many of the ~40 languages Whisper hears; Chinese
+        // still works on a de-Googled phone thanks to Bergamot.
+        if (!canTranslate(language) && !(source == "zh" && bergamotAvailable)) {
+            return Result(language, null, romanization)
+        }
+        val english = translateToEnglish(language, text)
+        return Result(language, english, romanization)
     }
+
+    /** Turns [language] text into English, picking the engine per the current setting. */
+    private suspend fun translateToEnglish(language: String, text: String): String =
+        translatePair(language, "en", text)
 
     /** The client that translates [from] into English (ML Kit has no English→English pack). */
     private fun englishClient(from: String): Translator {
@@ -100,6 +118,14 @@ class EnglishTranslator(private val context: Context) {
         }
     }
 
+    private suspend fun mlKitEnglish(from: String, text: String): String {
+        restorePacks()
+        val translator = englishClient(from)
+        translator.downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
+        savePacks()
+        return translator.translate(text).await()
+    }
+
     // Conversation mode translates both ways between any two languages.
 
     private val pairTranslators = mutableMapOf<String, Translator>()
@@ -114,8 +140,21 @@ class EnglishTranslator(private val context: Context) {
         }
     }
 
+    private suspend fun mlKitTranslate(from: String, to: String, text: String): String {
+        restorePacks()
+        val client = pairClient(from, to)
+        client.downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
+        savePacks()
+        return client.translate(text).await()
+    }
+
     /** Downloads what translating between [a] and [b] needs (both directions), so the first turn isn't slow. */
     suspend fun prepare(a: String, b: String) {
+        // Bergamot skips Google entirely: its models are bundled assets, not downloads.
+        if (translationEngine == TranslationEngine.BERGAMOT) {
+            if (isZhEnPair(a, b)) BergamotModels.ensureUnpacked(context)
+            return
+        }
         restorePacks()
         pairClient(a, b).downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
         pairClient(b, a).downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
@@ -129,6 +168,11 @@ class EnglishTranslator(private val context: Context) {
     suspend fun prepareEnglish(source: String) {
         val code = LanguageTags.fromModel(source)
         if (code == null || LanguageTags.isEnglish(code)) return
+        // Bergamot skips Google entirely: its models are bundled assets, not downloads.
+        if (translationEngine == TranslationEngine.BERGAMOT) {
+            if (isZhEnPair(code, "en")) BergamotModels.ensureUnpacked(context)
+            return
+        }
         restorePacks()
         englishClient(code).downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
         savePacks()
@@ -137,11 +181,44 @@ class EnglishTranslator(private val context: Context) {
     /** Translates [text] from [from] to [to]. Throws if it can't. */
     suspend fun translate(text: String, from: String, to: String): String {
         if (from == to || (from == "yue" && to == "zh") || (from == "zh" && to == "yue")) return text
-        restorePacks()
-        val client = pairClient(from, to)
-        client.downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
-        savePacks()
-        return client.translate(text).await()
+        return translatePair(from, to, text)
+    }
+
+    /** Routes one translation through the engine the setting picks for (from,to). */
+    private suspend fun translatePair(from: String, to: String, text: String): String {
+        val src = if (from == "yue") "zh" else from
+        val dst = if (to == "yue") "zh" else to
+        return when (resolveEngine(from, to, translationEngine, bergamotAvailable)) {
+            TranslationEngine.BERGAMOT -> bergamotTranslate(src, dst, text)
+            TranslationEngine.MLKIT -> mlKitTranslate(from, to, text)
+            TranslationEngine.AUTO -> tryMlKitThenBergamot(
+                { mlKitTranslate(from, to, text) },
+                { bergamotTranslate(src, dst, text) },
+            )
+        }
+    }
+
+    /** ML Kit first, and when it can't (no Google / failed download), Bergamot. */
+    private suspend fun tryMlKitThenBergamot(mlKit: suspend () -> String, bergamot: suspend () -> String): String =
+        try {
+            mlKit()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (bergamotAvailable) bergamot() else throw e
+        }
+
+    /** Runs the Bergamot engine for one Chinese ↔ English direction. */
+    private suspend fun bergamotTranslate(from: String, to: String, text: String): String {
+        if (!bergamotAvailable) throw UnsupportedOperationException("Offline translation isn't available on this phone.")
+        BergamotModels.ensureUnpacked(context)
+        val pair = when {
+            from == "zh" && to == "en" -> "zhen"
+            from == "en" && to == "zh" -> "enzh"
+            else -> throw UnsupportedOperationException("Offline translation only covers Chinese ↔ English.")
+        }
+        val config = BergamotModels.configPath(context, pair)
+        return withContext(Dispatchers.IO) { bergamot.nativeTranslate(config, text) }
     }
 
     /** The text detector's guesses for [text], with confidence (0..1). */
@@ -161,6 +238,33 @@ class EnglishTranslator(private val context: Context) {
         val code = if (language == "yue") "zh" else language
         return TranslateLanguage.fromLanguageTag(code) != null
     }
+}
+
+/**
+ * Normalises Cantonese to written Chinese and reports whether the pair is
+ * Chinese ↔ English, the only pair Bergamot can translate.
+ */
+internal fun isZhEnPair(from: String, to: String): Boolean {
+    val a = if (from == "yue") "zh" else from
+    val b = if (to == "yue") "zh" else to
+    return (a == "zh" && b == "en") || (a == "en" && b == "zh")
+}
+
+/**
+ * Which engine should attempt a (from,to) translation first. BERGAMOT is only
+ * chosen when it is selected AND available AND the pair is zh↔en; AUTO means
+ * \"ML Kit first, Bergamot on failure\" and only for zh↔en. Everything else
+ * resolves to ML Kit.
+ */
+internal fun resolveEngine(
+    from: String,
+    to: String,
+    selected: TranslationEngine,
+    bergamotAvailable: Boolean,
+): TranslationEngine = when (selected) {
+    TranslationEngine.BERGAMOT -> if (isZhEnPair(from, to) && bergamotAvailable) TranslationEngine.BERGAMOT else TranslationEngine.MLKIT
+    TranslationEngine.MLKIT -> TranslationEngine.MLKIT
+    TranslationEngine.AUTO -> if (isZhEnPair(from, to)) TranslationEngine.AUTO else TranslationEngine.MLKIT
 }
 
 private suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { cont ->
