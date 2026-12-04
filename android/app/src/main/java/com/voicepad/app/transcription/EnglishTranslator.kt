@@ -218,7 +218,17 @@ class EnglishTranslator(private val context: Context) {
             else -> throw UnsupportedOperationException("Offline translation only covers Chinese ↔ English.")
         }
         val config = BergamotModels.configPath(context, pair)
-        return withContext(Dispatchers.IO) { bergamot.nativeTranslate(config, text) }
+        return withContext(Dispatchers.IO) {
+            // The native engine can throw spdlog/logger errors (e.g. "logger with
+            // name 'General' already exists") from its own re-initialisation. Don't
+            // leak that raw message to the reader: report a clean, stable failure
+            // and let the transcript keep its romanisation instead of crashing.
+            try {
+                bergamot.nativeTranslate(config, text)
+            } catch (e: Throwable) {
+                throw UnsupportedOperationException("Offline translation isn't available right now.", e)
+            }
+        }
     }
 
     /** The text detector's guesses for [text], with confidence (0..1). */
