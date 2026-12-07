@@ -50,14 +50,13 @@ val downloadSileroVad by tasks.registering {
 
 // The on-device speech models bundled into the release APK so a fresh install
 // in a network-restricted place (China, a de-Googled phone) transcribes with no
-// download at all. Whisper turbo covers universal (all-languages) mode;
-// SenseVoice + Parakeet cover the Chinese/East-Asian pair a zh<->en user
-// actually runs. Only fetched when -PbundleModel=true is passed (CI does);
-// local debug builds stay small and quick, and install() falls back to the
-// download URL when the asset is absent.
+// download at all. SenseVoice + Parakeet cover the zh<->en pair, the
+// predominant use case. Universal (all-languages) mode still downloads
+// Whisper turbo on first use. Only fetched when -PbundleModel=true is passed
+// (CI does); local debug builds stay small and quick, and install() falls back
+// to the download URL when the asset is absent.
 val bundleAsrModel = (findProperty("bundleModel") as String?)?.toBoolean() ?: false
 val bundledAsrArchives = listOf(
-    "sherpa-onnx-whisper-turbo.tar.bz2",
     "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2",
     "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
 )
