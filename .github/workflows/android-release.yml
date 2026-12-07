@@ -90,31 +90,50 @@ jobs:
       - name: Unit tests
         run: ./gradlew testDebugUnitTest --no-daemon
 
-      - name: Build release APK
+      # Two APKs of the same app version: the lite one fetches its models on
+      # demand, the full one bundles ASR + Bergamot + MeloTTS for offline use
+      # (China, a de-Googled phone). Build the lite one first, while the
+      # bundleModel assets have not been downloaded into the working tree yet.
+      - name: Build lite release APK (downloads its models on first use)
+        run: ./gradlew assembleRelease -PbundleModel=false --no-daemon
+
+      - name: Name the lite APK
+        shell: bash
+        run: cp app/build/outputs/apk/release/app-release.apk "UniversalTranslator-${{ steps.version.outputs.name }}-lite.apk"
+
+      - name: Build full release APK (bundles ASR, translation and voice)
         run: ./gradlew assembleRelease -PbundleModel=true --no-daemon
 
-      - name: Check the APK is signed with the release key
+      - name: Name the full APK
+        shell: bash
+        run: cp app/build/outputs/apk/release/app-release.apk "UniversalTranslator-${{ steps.version.outputs.name }}.apk"
+
+      - name: Record the APK paths
+        id: apk
+        shell: bash
+        run: |
+          echo "lite=android/UniversalTranslator-${{ steps.version.outputs.name }}-lite.apk" >> "$GITHUB_OUTPUT"
+          echo "full=android/UniversalTranslator-${{ steps.version.outputs.name }}.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Check both APKs are signed with the release key
         if: steps.signing.outputs.signed == 'true'
         shell: bash
         run: |
           apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
-          "$apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk > "$RUNNER_TEMP/certs.txt"
-          cat "$RUNNER_TEMP/certs.txt"
-          grep -q "SHA-256 digest: 49db7ccd9a4efc94f5a5db8d2f73136085c3515ea8f8ea9a4f1abd7a8c81f0dc" "$RUNNER_TEMP/certs.txt" \
-            || { echo "::error::the APK is not signed with the Universal Translator Interface release key"; exit 1; }
-
-      - name: Rename APK
-        id: apk
-        shell: bash
-        run: |
-          out="UniversalTranslator-${{ steps.version.outputs.name }}.apk"
-          cp app/build/outputs/apk/release/app-release.apk "$out"
-          echo "path=android/$out" >> "$GITHUB_OUTPUT"
+          for apk in "${{ steps.apk.outputs.lite }}" "${{ steps.apk.outputs.full }}"; do
+            echo "== $apk"
+            "$apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/certs.txt"
+            cat "$RUNNER_TEMP/certs.txt"
+            grep -q "SHA-256 digest: 49db7ccd9a4efc94f5a5db8d2f73136085c3515ea8f8ea9a4f1abd7a8c81f0dc" "$RUNNER_TEMP/certs.txt" \
+              || { echo "::error::$apk is not signed with the Universal Translator Interface release key"; exit 1; }
+          done
 
       - uses: actions/upload-artifact@v4
         with:
           name: UniversalTranslator-android-${{ steps.version.outputs.name }}
-          path: ${{ steps.apk.outputs.path }}
+          path: |
+            ${{ steps.apk.outputs.lite }}
+            ${{ steps.apk.outputs.full }}
 
       - name: Publish GitHub Release
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
@@ -123,10 +142,15 @@ jobs:
           tag_name: v${{ steps.version.outputs.name }}
           name: Universal Translator Interface ${{ steps.version.outputs.name }}
           target_commitish: ${{ github.sha }}
-          files: ${{ steps.apk.outputs.path }}
+          files: |
+            ${{ steps.apk.outputs.lite }}
+            ${{ steps.apk.outputs.full }}
           generate_release_notes: true
           body: |
-            Android APK for Universal Translator Interface ${{ steps.version.outputs.name }}. Download `UniversalTranslator-${{ steps.version.outputs.name }}.apk` below and open it on your phone (allow installs from this source when asked).
+            Android APKs for Universal Translator Interface ${{ steps.version.outputs.name }}. Both are the same version; pick one and open it on your phone (allow installs from this source when asked).
 
-            Everything runs on the phone: speech recognition, translation and text to speech. The universal speech model is bundled in this APK, so the first conversation needs no network at all; extra models and translation packs download once, on first use, over Wi-Fi.
+            - `UniversalTranslator-${{ steps.version.outputs.name }}.apk` — **full**: speech recognition, translation and the MeloTTS voice are bundled, so it works with no network at all from the first conversation. Pick this for offline use or a network-restricted phone (e.g. in China). Larger download.
+            - `UniversalTranslator-${{ steps.version.outputs.name }}-lite.apk` — **lite**: small download; the models and voice fetch once, on first use, over Wi-Fi.
+
+            Everything runs on the phone either way: speech recognition, translation and text to speech.
             ${{ steps.signing.outputs.signed == 'false' && '> **Note:** this build is signed with a temporary debug key. Uninstall any earlier build before installing it.' || '' }}

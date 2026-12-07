@@ -31,8 +31,8 @@ import kotlin.coroutines.resume
 
 /**
  * Says text out loud. Uses a local voice ([LocalVoice]: Kitten for English,
- * MeloTTS for Mandarin) when there is one for the language and it's
- * downloaded, otherwise the phone's own text-to-speech.
+ * MeloTTS for Mandarin and Cantonese) when there is one for the language and
+ * it's downloaded, otherwise the phone's own text-to-speech.
  *
  * Every clip is cached as a WAV file (keyed by voice, language and text), so
  * saying something again is instant. Requests play one at a time: [say]
@@ -379,7 +379,7 @@ internal fun missingVoiceMessage(language: String, declinedVoice: String?): Stri
     if (declinedVoice != null) {
         "This phone has no text-to-speech engine, and $declinedVoice doesn't know a word in this line."
     } else {
-        "This phone has no text-to-speech engine, and Universal's own voices only cover English and Mandarin — not “$language”."
+        "This phone has no text-to-speech engine, and Universal's own voices only cover English, Mandarin and Cantonese — not “$language”."
     }
 
 /**

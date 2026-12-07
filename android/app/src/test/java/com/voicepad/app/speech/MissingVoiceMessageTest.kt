@@ -20,7 +20,7 @@ class MissingVoiceMessageTest {
     fun `names the language when no bundled voice covers it`() {
         val message = missingVoiceMessage("ja", null)
         assertTrue(message.startsWith("This phone has no text-to-speech engine"))
-        assertTrue(message.contains("only cover English and Mandarin"))
+        assertTrue(message.contains("only cover English, Mandarin and Cantonese"))
         assertTrue(message.contains("ja"))
     }
 

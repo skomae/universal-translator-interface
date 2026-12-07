@@ -1808,7 +1808,7 @@ private fun SpeechSettings(conversation: ConversationController, settings: Conve
     )
     ToggleRow(
         title = "Use on-device voices",
-        subtitle = "Kitten for English and MeloTTS for Mandarin, run on the phone and downloaded the first time " +
+        subtitle = "Kitten for English and MeloTTS for Mandarin and Cantonese, run on the phone and downloaded the first time " +
             "they're needed. Other languages, and English words Kitten doesn't know, use the phone's own voice. " +
             "Every clip is kept, so replaying is instant.",
         checked = speech.useLocalVoices,

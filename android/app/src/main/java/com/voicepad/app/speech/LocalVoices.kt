@@ -9,6 +9,7 @@ import com.k2fsa.sherpa.onnx.OfflineTtsKittenModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
@@ -36,9 +37,10 @@ enum class LocalVoice(
 
     /**
      * MeloTTS Chinese + English. Its smaller int8 model in the archive fails
-     * to load, so the full one is kept.
+     * to load, so the full one is kept. Cantonese is written the same way as
+     * Mandarin, so the same voice speaks yue.
      */
-    MELO_ZH("vits-melo-tts-zh_en", "MeloTTS (Mandarin)", "167 MB", setOf("zh"));
+    MELO_ZH("vits-melo-tts-zh_en", "MeloTTS (Chinese)", "167 MB", setOf("zh", "yue"));
 
     val downloadUrl get() = "$BASE/$archive.tar.bz2"
 
@@ -80,29 +82,64 @@ class LocalVoiceFiles(private val context: Context) {
         }
         target.deleteRecursively()
         target.mkdirs()
+        // The full build ships the MeloTTS voice inside the APK; unpack that
+        // before spending a 167 MB download on it.
+        if (unpackBundled(voice, target)) {
+            finishInstall(voice, target, folder)
+            progress(1.0)
+            return@withContext
+        }
+        target.deleteRecursively()
+        target.mkdirs()
         val extra = if (voice == LocalVoice.KITTEN_EN) 0.15 else 0.0
         download(voice.downloadUrl, { p -> progress(p * (1 - extra)) }) { input ->
-            TarArchiveInputStream(BZip2CompressorInputStream(input)).use { tar ->
-                while (true) {
-                    ensureActive()
-                    val entry = tar.nextEntry ?: break
-                    if (entry.isDirectory) continue
-                    val path = entry.name.substringAfter('/')
-                    if (path.contains("..") || !wanted(voice, path)) continue
-                    val out = File(target, path)
-                    out.parentFile?.mkdirs()
-                    out.outputStream().use { tar.copyTo(it, 1 shl 16) }
-                }
-            }
+            unpackTarBz2(voice, target, input)
         }
         if (voice == LocalVoice.KITTEN_EN) {
             download(LocalVoice.ENGLISH_LEXICON_URL, { p -> progress(1 - extra + p * extra) }) { input ->
                 File(target, "lexicon.txt").outputStream().use { input.copyTo(it, 1 shl 16) }
             }
         }
+        finishInstall(voice, target, folder)
+        progress(1.0)
+    }
+
+    private fun finishInstall(voice: LocalVoice, target: File, folder: ModelFolder) {
         File(target, ".complete").writeText(voice.archive)
         folder.saveLater("voices/${voice.archive}", target)
-        progress(1.0)
+    }
+
+    /**
+     * Unpacks `assets/voices/<archive>.tar.bz2` into [target] when the build
+     * bundled it. False when there is no such asset (a lite build) or it can't
+     * be read; the caller clears any partial files and downloads instead.
+     */
+    private suspend fun unpackBundled(voice: LocalVoice, target: File): Boolean {
+        val asset = runCatching { context.assets.open("voices/${voice.archive}.tar.bz2") }.getOrNull()
+            ?: return false
+        return try {
+            asset.use { unpackTarBz2(voice, target, it) }
+            true
+        } catch (e: java.io.IOException) {
+            // A damaged asset shouldn't wedge the install: fall back to the download.
+            false
+        }
+    }
+
+    /** Extracts the files [wanted] keeps from a `.tar.bz2` stream. */
+    private suspend fun unpackTarBz2(voice: LocalVoice, target: File, input: InputStream) {
+        TarArchiveInputStream(BZip2CompressorInputStream(input)).use { tar ->
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val entry = tar.nextEntry ?: break
+                if (entry.isDirectory) continue
+                val path = entry.name.substringAfter('/')
+                if (path.contains("..") || !wanted(voice, path)) continue
+                val out = File(target, path)
+                out.parentFile?.mkdirs()
+                out.outputStream().use { tar.copyTo(it, 1 shl 16) }
+            }
+        }
     }
 
     private suspend fun download(url: String, progress: (Double) -> Unit, consume: suspend (InputStream) -> Unit) {

@@ -71,6 +71,27 @@ val downloadBundledAsrModel by tasks.registering {
     }
 }
 
+// MeloTTS Chinese/English voice for on-device speech. Bundled only in the full
+// build (-PbundleModel=true) so the APK can talk with no download at all; the
+// lite build fetches it on first use. Kept as the raw .tar.bz2 (noCompress
+// below) so install() can stream it through the same unpacker as a download.
+val bundledMeloArchive = "vits-melo-tts-zh_en.tar.bz2"
+val bundledMeloVoice = layout.projectDirectory.file("src/main/assets/voices/$bundledMeloArchive")
+val downloadBundledMeloVoice by tasks.registering {
+    description = "Fetches the MeloTTS zh/en voice into assets for offline speech."
+    val target = bundledMeloVoice.asFile
+    outputs.file(target)
+    onlyIf { bundleAsrModel && !target.exists() }
+    doLast {
+        target.parentFile.mkdirs()
+        val url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$bundledMeloArchive"
+        logger.lifecycle("Downloading $url")
+        val tmp = File(target.path + ".part")
+        URI(url).toURL().openStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
+        tmp.renameTo(target)
+    }
+}
+
 // Bergamot (Marian) NMT models for fully-offline Chinese <-> English. ~121 MB
 // uncompressed, so they're fetched only when -PbundleModel=true (CI does); local
 // debug builds stay small and the runtime falls back to ML Kit when the asset
@@ -187,7 +208,7 @@ val downloadBundledBergamotModels by tasks.registering {
     }
 }
 
-tasks.named("preBuild") { dependsOn(downloadSherpaOnnx, downloadSileroVad, downloadBundledAsrModel, downloadBundledBergamotModels) }
+tasks.named("preBuild") { dependsOn(downloadSherpaOnnx, downloadSileroVad, downloadBundledAsrModel, downloadBundledMeloVoice, downloadBundledBergamotModels) }
 
 // Release signing comes from environment variables (set by CI from repo
 // secrets). Without them the release build falls back to the debug key.
@@ -253,7 +274,12 @@ android {
 
     // The bundled .tar.bz2 is already compressed: keep it raw in the APK so it
     // streams straight to the unpacker and openFd() reports its true size.
-    androidResources { noCompress += "bz2" }
+    androidResources {
+        noCompress += "bz2"
+        // The bundleModel downloads live in gitignored asset dirs and are not
+        // cleaned, so a later lite build must not pick them up by accident.
+        if (!bundleAsrModel) ignoreAssetsPattern = "!models:!bergamot:!voices"
+    }
 }
 
 kotlin {
