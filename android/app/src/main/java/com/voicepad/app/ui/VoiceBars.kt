@@ -18,10 +18,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.voicepad.app.R
 
 /**
  * Three bars breathing while a voice is being made: nothing is audible yet, and
@@ -30,10 +32,11 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun MakingVoiceBars(tint: Color) {
     val transition = rememberInfiniteTransition(label = "making-voice")
+    val description = stringResource(R.string.cd_generating_voice)
     Row(
         modifier = Modifier
             .height(14.dp)
-            .semantics { contentDescription = "Generating the voice" },
+            .semantics { contentDescription = description },
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.Bottom,
     ) {

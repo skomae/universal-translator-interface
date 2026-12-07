@@ -3,6 +3,7 @@ package com.voicepad.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -75,6 +77,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -87,6 +90,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -104,6 +108,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -124,6 +129,8 @@ import com.voicepad.app.conversation.SpeakerRef
 import com.voicepad.app.conversation.SpeakerSource
 import com.voicepad.app.conversation.Stage
 import com.voicepad.app.conversation.Turn
+import com.voicepad.app.data.NoteRetention
+import com.voicepad.app.data.NoteStore
 import com.voicepad.app.glasses.GlassesController
 import com.voicepad.app.glasses.GlassesScope
 import com.voicepad.app.glasses.GlassesScreen
@@ -135,7 +142,10 @@ import com.voicepad.app.transcription.TranslationEngine
 import com.voicepad.app.transcription.CapabilityTier
 import com.voicepad.app.transcription.EngineChoice
 import com.voicepad.app.transcription.LanguageTags
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Conversation mode: live two-way translation in big text.
@@ -207,7 +217,11 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
             onToggleSpeak = {
                 val on = !state.settings.autoSpeak
                 conversation.setAutoSpeak(on)
-                Toast.makeText(context, if (on) "Reading translations aloud" else "Not reading aloud", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    context,
+                    context.getString(if (on) R.string.toast_speak_on else R.string.toast_speak_off),
+                    Toast.LENGTH_SHORT,
+                ).show()
             },
             onSetLayout = conversation::setLayout,
             onHistory = { showHistory = true },
@@ -286,7 +300,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
 
     picking?.let { side ->
         LanguagePickerDialog(
-            title = if (side == Side.MINE) "You speak" else "They speak",
+            title = stringResource(if (side == Side.MINE) R.string.label_you_speak else R.string.label_they_speak),
             selected = if (side == Side.MINE) settings.myLanguage else settings.theirLanguage,
             exclude = setOf(if (side == Side.MINE) settings.theirLanguage else settings.myLanguage),
             universalSelected = settings.mode == ConversationMode.UNIVERSAL,
@@ -322,7 +336,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
     }
     relabeling?.let { turn ->
         LanguagePickerDialog(
-            title = "What was it?",
+            title = stringResource(R.string.picker_what_was_it),
             selected = turn.language,
             onPick = { code -> conversation.retranslateAs(turn.id, code); relabeling = null },
             onDismiss = { relabeling = null },
@@ -331,6 +345,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
     if (showSettings) {
         ConversationSettingsSheet(
             conversation, state, hostState, host.conversationMicChannels(), glassesState,
+            store = host.store,
             onSetInput = host::setInput,
             onSetTheme = host::setTheme,
             onUseEngine = host::setEngineChoice,
@@ -381,7 +396,7 @@ internal fun SpeakButton(turn: Turn, language: String, tint: Color) {
         } else {
             Icon(
                 if (active) Icons.Default.Stop else Icons.AutoMirrored.Filled.VolumeUp,
-                contentDescription = if (active) "Stop" else "Say it",
+                contentDescription = stringResource(if (active) R.string.cd_stop else R.string.cd_say_it),
                 tint = tint,
                 modifier = Modifier.size(20.dp),
             )
@@ -438,18 +453,19 @@ private fun TheirScreenLine(state: ConversationController.UiState) {
     val stage = state.stage
     val turn = stage.turn
     val showing = when {
-        turn == null -> "waiting for someone to speak"
+        turn == null -> stringResource(R.string.their_screen_waiting)
         turn.language == state.settings.theirLanguage ->
-            if (stage.phase == Stage.Phase.SPEAKING) "their own words, as they speak" else "their own words"
+            if (stage.phase == Stage.Phase.SPEAKING) stringResource(R.string.their_screen_own_speaking)
+            else stringResource(R.string.their_screen_own)
         else -> when (stage.phase) {
-            Stage.Phase.SPEAKING -> "your words, translated as you speak"
-            Stage.Phase.HOLDING -> "waiting while you think"
-            Stage.Phase.WORKING -> "your translation, on its way"
-            else -> "your translation"
+            Stage.Phase.SPEAKING -> stringResource(R.string.their_screen_translating)
+            Stage.Phase.HOLDING -> stringResource(R.string.their_screen_holding)
+            Stage.Phase.WORKING -> stringResource(R.string.their_screen_working)
+            else -> stringResource(R.string.their_screen_translation)
         }
     }
     Text(
-        "Their screen: $showing",
+        stringResource(R.string.their_screen_line, showing),
         style = MaterialTheme.typography.labelLarge,
         color = SpeakerColors[1],
         modifier = Modifier.padding(start = 16.dp, top = 8.dp),
@@ -504,6 +520,8 @@ internal fun SubtitlePane(state: ConversationController.UiState, modifier: Modif
     LaunchedEffect(all.size, all.lastOrNull()?.text, all.lastOrNull()?.translation) {
         if (listState.firstVisibleItemIndex <= 1) listState.animateScrollToItem(0)
     }
+    val you = stringResource(R.string.subtitle_you)
+    val them = stringResource(R.string.subtitle_them)
     LazyColumn(
         state = listState,
         // Newest first in the list, laid out from the bottom up.
@@ -516,11 +534,11 @@ internal fun SubtitlePane(state: ConversationController.UiState, modifier: Modif
         itemsIndexed(newestFirst, key = { _, turn -> turn.id }) { index, turn ->
             // The turn below this one in the feed: the utterance before it.
             val below = newestFirst.getOrNull(index + 1)
-            val who = subtitleWho(turn, settings)
+            val who = subtitleWho(turn, settings, you, them)
             SubtitleTurn(
                 turn = turn,
                 textSize = settings.textSize,
-                label = who.takeIf { below == null || subtitleWho(below, settings) != who },
+                label = who.takeIf { below == null || subtitleWho(below, settings, you, them) != who },
                 onLongPress = { onLongPress(turn) },
             )
         }
@@ -528,12 +546,12 @@ internal fun SubtitlePane(state: ConversationController.UiState, modifier: Modif
 }
 
 /** Who is speaking, in the subtitle feed's plain words: never "Speaker 1/2". */
-private fun subtitleWho(turn: Turn, settings: ConversationController.Settings): String = when {
+private fun subtitleWho(turn: Turn, settings: ConversationController.Settings, you: String, them: String): String = when {
     // Universal has no fixed pair: each turn says what language it is, for a reader
     // who may not recognise the script at all.
     settings.mode == ConversationMode.UNIVERSAL -> LanguageNames.label(turn.language)
-    turn.language == settings.myLanguage -> "You"
-    turn.language == settings.theirLanguage -> "Them"
+    turn.language == settings.myLanguage -> you
+    turn.language == settings.theirLanguage -> them
     else -> LanguageNames.native(turn.language)
 }
 
@@ -744,10 +762,13 @@ private fun SubtitleEmptyState(listening: Boolean, modifier: Modifier) {
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier.padding(horizontal = 32.dp),
     ) {
-        Text(if (listening) "Listening" else "Paused", style = MaterialTheme.typography.titleMedium)
+        Text(
+            if (listening) stringResource(R.string.empty_listening) else stringResource(R.string.empty_paused),
+            style = MaterialTheme.typography.titleMedium,
+        )
         Spacer(Modifier.height(8.dp))
         Text(
-            if (listening) "Speak — English appears here." else "Tap the microphone to listen.",
+            if (listening) stringResource(R.string.empty_speak) else stringResource(R.string.empty_tap_mic),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -802,7 +823,7 @@ internal fun TranscriptPane(
                         }
                         val name = if (universal) LanguageNames.label(turn.language) else LanguageNames.native(turn.language)
                         Text(
-                            label + name + if (isLive) " · speaking…" else "",
+                            label + name + if (isLive) stringResource(R.string.suffix_speaking) else "",
                             style = MaterialTheme.typography.labelLarge,
                             color = color,
                         )
@@ -864,7 +885,7 @@ internal fun TranscriptPane(
                             }
                         } else {
                             Text(
-                                "→ " + (translation ?: if (turn.translationFailed) "(not translated)" else "…"),
+                                "→ " + (translation ?: if (turn.translationFailed) stringResource(R.string.transcript_not_translated) else "…"),
                                 fontSize = size.sp,
                                 lineHeight = (size * 1.2f).sp,
                                 fontWeight = if (newest) FontWeight.SemiBold else FontWeight.Normal,
@@ -915,7 +936,7 @@ internal fun ControlStrip(
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier, horizontalArrangement = Arrangement.Center) {
                         LanguageButton(settings.myLanguage) { onPick(Side.MINE) }
                         IconButton(onClick = onSwap, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Default.SwapHoriz, contentDescription = "Swap languages")
+                            Icon(Icons.Default.SwapHoriz, contentDescription = stringResource(R.string.cd_swap_languages))
                         }
                         LanguageButton(settings.theirLanguage) { onPick(Side.THEIRS) }
                     }
@@ -943,7 +964,7 @@ internal fun ControlStrip(
                 IconButton(onClick = onToggleSpeak, modifier = Modifier.size(44.dp)) {
                     Icon(
                         if (settings.autoSpeak) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
-                        contentDescription = if (settings.autoSpeak) "Reading translations aloud. Tap to stop." else "Not reading aloud. Tap to read translations aloud.",
+                        contentDescription = stringResource(if (settings.autoSpeak) R.string.cd_speak_on else R.string.cd_speak_off),
                         tint = if (settings.autoSpeak) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -952,9 +973,9 @@ internal fun ControlStrip(
                     Icon(
                         Icons.Default.Subtitles,
                         contentDescription = when {
-                            !settings.glasses -> "Show the conversation on Even Realities G1 glasses."
-                            glasses is GlassesStatus.Connected -> "Showing on the G1 glasses. Tap to stop."
-                            else -> "The G1 glasses aren't connected. Tap to stop showing on them."
+                            !settings.glasses -> stringResource(R.string.cd_glasses_on)
+                            glasses is GlassesStatus.Connected -> stringResource(R.string.cd_glasses_connected)
+                            else -> stringResource(R.string.cd_glasses_off)
                         },
                         tint = when {
                             !settings.glasses -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -968,9 +989,11 @@ internal fun ControlStrip(
                 if (narrow) Spacer(Modifier.weight(1f))
                 // The conversations kept on this phone (the layout is picked in settings).
                 IconButton(onClick = onHistory, modifier = Modifier.size(40.dp)) {
-                    Icon(Icons.Default.History, contentDescription = "History")
+                    Icon(Icons.Default.History, contentDescription = stringResource(R.string.cd_history))
                 }
-                IconButton(onClick = onSettings, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Settings, contentDescription = "Conversation settings") }
+                IconButton(onClick = onSettings, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.cd_settings))
+                }
             }
             }
             }
@@ -990,7 +1013,7 @@ private fun UniversalLanguageButton(modifier: Modifier = Modifier, onClick: () -
     ) {
         Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(18.dp))
         Text(
-            "All ${TranslateLanguage.getAllLanguages().size} languages → English",
+            stringResource(R.string.universal_languages_to_english, TranslateLanguage.getAllLanguages().size),
             style = MaterialTheme.typography.titleSmall,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1022,6 +1045,8 @@ private fun MicButton(
     motion: Boolean,
     hold: ConversationController.Hold?, refilled: Boolean, holdColor: Color,
 ) {
+    val listeningDesc = stringResource(R.string.cd_mic_listening)
+    val pausedDesc = stringResource(R.string.cd_mic_paused)
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -1032,11 +1057,7 @@ private fun MicButton(
             .clip(CircleShape)
             .clickable(onClick = onClick)
             .semantics {
-                contentDescription = if (listening) {
-                    "Listening hands-free: just talk. Tap to pause listening."
-                } else {
-                    "Paused. Tap to start listening."
-                }
+                contentDescription = if (listening) listeningDesc else pausedDesc
             },
     ) {
         if (listening) {
@@ -1117,20 +1138,29 @@ private fun StatusLines(
 ) {
     val settings = state.settings
     val lines = buildList<@Composable () -> Unit> {
-        state.message?.let { add { StatusText(it, error = true, action = "OK", onAction = onDismissMessage) } }
+        state.message?.let {
+            add { StatusText(it, error = true, action = stringResource(R.string.action_ok), onAction = onDismissMessage) }
+        }
         when (val s = hostState.engineStatus) {
             is EngineStatus.Loading -> add {
                 if (s.downloading) {
                     DownloadNotice(
-                        title = "Can't translate yet — speech model downloading",
+                        title = stringResource(R.string.notice_speech_downloading),
                         progress = s.progress,
                         language = LanguageNames.english(settings.theirLanguage),
                     )
                 } else {
-                    StatusText("Loading speech model…")
+                    StatusText(stringResource(R.string.status_loading_speech_model))
                 }
             }
-            is EngineStatus.Failed -> add { StatusText("Speech model failed: ${s.message}", error = true, action = "Retry", onAction = onRetry) }
+            is EngineStatus.Failed -> add {
+                StatusText(
+                    stringResource(R.string.status_speech_model_failed, s.message),
+                    error = true,
+                    action = stringResource(R.string.action_retry),
+                    onAction = onRetry,
+                )
+            }
             else -> {}
         }
         val engine = hostState.activeEngine
@@ -1139,10 +1169,19 @@ private fun StatusLines(
             val recommended = EngineChoice.recommendedFor(settings.myLanguage, settings.theirLanguage, hostState.installedEngines, settings.capabilityTier)
             add {
                 StatusText(
-                    "${engine.shortName} doesn't understand ${missing.joinToString(" or ") { LanguageNames.english(it) }}." +
-                        if (recommended in hostState.installedEngines) "" else " ${recommended.shortName} is a ${recommended.approximateSize.removeSuffix(" download")} download.",
+                    stringResource(
+                        R.string.status_engine_missing,
+                        engine.shortName,
+                        missing.joinToString(" or ") { LanguageNames.english(it) },
+                    ) +
+                        if (recommended in hostState.installedEngines) ""
+                        else stringResource(
+                            R.string.status_engine_missing_hint,
+                            recommended.shortName,
+                            recommended.approximateSize.removeSuffix(" download"),
+                        ),
                     error = true,
-                    action = "Use ${recommended.shortName}",
+                    action = stringResource(R.string.action_use_model, recommended.shortName),
                     onAction = { onUseEngine(recommended) },
                 )
             }
@@ -1150,57 +1189,85 @@ private fun StatusLines(
         when (val t = state.translation) {
             is Readiness.Preparing -> add {
                 DownloadNotice(
-                    title = "Can't translate yet — translation pack downloading",
+                    title = stringResource(R.string.notice_translation_downloading),
                     progress = t.progress,
                     language = LanguageNames.english(settings.theirLanguage),
                 )
             }
-            is Readiness.Failed -> add { StatusText("Translation unavailable: ${t.message}", error = true, action = "Retry", onAction = onRetry) }
+            is Readiness.Failed -> add {
+                StatusText(
+                    stringResource(R.string.status_translation_unavailable, t.message),
+                    error = true,
+                    action = stringResource(R.string.action_retry),
+                    onAction = onRetry,
+                )
+            }
             else -> {}
         }
         if (state.speakerSource != SpeakerSource.CHANNEL && settings.identifyVoices) {
             when (val v = state.voiceModel) {
                 is Readiness.Preparing -> add {
-                    StatusText(v.progress?.let { "Downloading voice model to tell speakers apart… ${(it * 100).toInt()}%" } ?: "Loading voice model…")
+                    StatusText(
+                        v.progress?.let { stringResource(R.string.status_voice_model_downloading, (it * 100).toInt()) }
+                            ?: stringResource(R.string.status_loading_voice_model),
+                    )
                 }
-                is Readiness.Failed -> add { StatusText("Can't tell voices apart: ${v.message}", action = "Retry", onAction = onRetry) }
+                is Readiness.Failed -> add {
+                    StatusText(
+                        stringResource(R.string.status_voice_model_failed, v.message),
+                        action = stringResource(R.string.action_retry),
+                        onAction = onRetry,
+                    )
+                }
                 else -> {}
             }
         }
         if (state.listening && state.channelsIdentical) {
-            add { StatusText("Your mic's channels carry the same sound, so speakers are told apart by voice instead.") }
+            add { StatusText(stringResource(R.string.status_channels_identical)) }
         }
         LocalSpeak.current?.let { speak ->
-            speak.state.error?.let { add { StatusText(it, error = true, action = "OK", onAction = speak.onDismissError) } }
+            speak.state.error?.let {
+                add { StatusText(it, error = true, action = stringResource(R.string.action_ok), onAction = speak.onDismissError) }
+            }
             speak.state.voices.forEach { (voice, status) ->
                 if (status is SpeechOutput.VoiceStatus.Downloading) {
-                    add { StatusText("Downloading ${voice.displayName} voice… ${(status.progress * 100).toInt()}% (the phone's voice speaks meanwhile)") }
+                    add {
+                        StatusText(
+                            stringResource(R.string.status_voice_downloading, voice.displayName, (status.progress * 100).toInt()),
+                        )
+                    }
                 }
             }
         }
         if (settings.glasses) {
             when (val g = glasses) {
-                GlassesStatus.Scanning -> add { StatusText("Looking for G1 glasses…") }
-                is GlassesStatus.Connecting -> add { StatusText("Connecting to ${g.name}…") }
+                GlassesStatus.Scanning -> add { StatusText(stringResource(R.string.status_glasses_scanning)) }
+                is GlassesStatus.Connecting -> add { StatusText(stringResource(R.string.status_glasses_connecting, g.name)) }
                 GlassesStatus.NotFound -> add {
                     StatusText(
-                        "No G1 glasses found: turn them on, and quit the Even Realities app.",
-                        action = "Look again", onAction = onLookForGlasses,
+                        stringResource(R.string.status_glasses_not_found),
+                        action = stringResource(R.string.action_look_again), onAction = onLookForGlasses,
                     )
                 }
                 GlassesStatus.Disconnected -> add {
-                    StatusText("The G1 glasses disconnected.", action = "Look again", onAction = onLookForGlasses)
+                    StatusText(
+                        stringResource(R.string.status_glasses_disconnected),
+                        action = stringResource(R.string.action_look_again), onAction = onLookForGlasses,
+                    )
                 }
                 is GlassesStatus.Failed -> add {
-                    StatusText("Glasses: ${g.message}", error = true, action = "Try again", onAction = onLookForGlasses)
+                    StatusText(
+                        stringResource(R.string.status_glasses_failed, g.message),
+                        error = true, action = stringResource(R.string.action_try_again), onAction = onLookForGlasses,
+                    )
                 }
                 GlassesStatus.NeedsPermission -> add {
-                    StatusText("The glasses need permission to use Bluetooth.", error = true)
+                    StatusText(stringResource(R.string.status_glasses_permission), error = true)
                 }
                 else -> {}
             }
         }
-        if (!state.listening) add { StatusText("Paused — tap the microphone to listen.") }
+        if (!state.listening) add { StatusText(stringResource(R.string.status_paused)) }
     }
     lines.take(3).forEach { it() }
 }
@@ -1216,7 +1283,7 @@ private fun DownloadNotice(title: String, progress: Double?, language: String) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                 Text(
-                    title + if (progress != null) " — ${(progress * 100).toInt()}%" else "",
+                    title + if (progress != null) stringResource(R.string.notice_progress_suffix, (progress * 100).toInt()) else "",
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.weight(1f).padding(start = 8.dp),
                 )
@@ -1230,8 +1297,7 @@ private fun DownloadNotice(title: String, progress: Double?, language: String) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             }
             Text(
-                "Translation starts automatically the moment it finishes. " +
-                    "One-time download — after this, $language never needs Wi-Fi or internet again.",
+                stringResource(R.string.notice_download_body, language),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 8.dp),
@@ -1271,7 +1337,7 @@ private fun HearingSheet(
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 28.dp)) {
             Text(
-                "Heard as ${LanguageNames.label(turn.language)}",
+                stringResource(R.string.hearing_heard_as, LanguageNames.label(turn.language)),
                 style = MaterialTheme.typography.titleMedium,
             )
             if (turn.text.isNotBlank()) {
@@ -1286,14 +1352,14 @@ private fun HearingSheet(
             }
             Spacer(Modifier.height(18.dp))
             HearingAction(
-                title = "It was another language",
-                detail = "Read this message again as the language you choose, and translate it again.",
+                title = stringResource(R.string.hearing_other_language),
+                detail = stringResource(R.string.hearing_other_language_detail),
                 onClick = onPickLanguage,
             )
             if (turn.language != "en") {
                 HearingAction(
-                    title = "Keep this conversation in ${LanguageNames.english(turn.language)} and English",
-                    detail = "From here on, both directions between the two, instead of anything into English.",
+                    title = stringResource(R.string.hearing_pin_pair, LanguageNames.english(turn.language)),
+                    detail = stringResource(R.string.hearing_pin_pair_detail),
                     onClick = onPin,
                 )
             }
@@ -1347,8 +1413,8 @@ internal fun LanguagePickerDialog(
                         onPickPair?.let { pick ->
                             PickerSpecial(
                                 icon = Icons.Default.SwapHoriz,
-                                title = "中文 ⇄ English",
-                                subtitle = "Two-way. Pinyin, tuned Chinese speech, both directions.",
+                                title = stringResource(R.string.picker_pair_title),
+                                subtitle = stringResource(R.string.picker_pair_subtitle),
                                 selected = pairSelected,
                                 onClick = pick,
                             )
@@ -1356,8 +1422,8 @@ internal fun LanguagePickerDialog(
                         onPickUniversal?.let { pick ->
                             PickerSpecial(
                                 icon = Icons.Default.Public,
-                                title = "All ${TranslateLanguage.getAllLanguages().size} languages",
-                                subtitle = "Anything you hear, into English",
+                                title = stringResource(R.string.picker_all_languages, TranslateLanguage.getAllLanguages().size),
+                                subtitle = stringResource(R.string.picker_universal_subtitle),
                                 selected = universalSelected,
                                 onClick = pick,
                             )
@@ -1381,7 +1447,7 @@ internal fun LanguagePickerDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
     )
 }
 
@@ -1423,6 +1489,7 @@ private fun ConversationSettingsSheet(
     hostState: TranslatorHost.UiState,
     micChannels: Int,
     glasses: GlassesStatus,
+    store: NoteStore,
     onSetInput: (String?) -> Unit,
     onSetTheme: (ThemeMode) -> Unit,
     onUseEngine: (EngineChoice) -> Unit,
@@ -1437,344 +1504,596 @@ private fun ConversationSettingsSheet(
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-            Text("Conversation", style = MaterialTheme.typography.titleMedium)
-            HistoryRowInSettings(onOpenHistory)
-            HorizontalDivider()
+            Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.titleMedium)
 
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                Text("Text size", Modifier.weight(1f))
-                IconButton(onClick = { conversation.setTextSize(settings.textSize - 4) }) { Icon(Icons.Default.Remove, "Smaller") }
-                Text("${settings.textSize}", style = MaterialTheme.typography.titleMedium)
-                IconButton(onClick = { conversation.setTextSize(settings.textSize + 4) }) { Icon(Icons.Default.Add, "Bigger") }
-            }
-
-            SectionTitle("Layout")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ConversationLayout.entries.forEach { layout ->
-                    FilterChip(selected = state.layout == layout, onClick = { conversation.setLayout(layout) }, label = { Text(layout.label) })
-                }
-            }
+            // region Listening & language
+            SectionTitle(stringResource(R.string.settings_section_listening))
+            LanguagesSection(settings, hostState, onPick, onUseEngine)
+            EngineSection(conversation, settings)
+            MicrophoneSection(hostState, settings, micChannels, onSetInput, conversation)
+            ThinkingPauseSection(conversation, settings)
             Text(
-                when (state.layout) {
-                    ConversationLayout.SUBTITLE -> "English first, the original small underneath."
-                    ConversationLayout.FACE_TO_FACE -> "Lay the phone between you: the far half is upside down, in their language."
-                    ConversationLayout.FACE_TO_FACE_SIDEWAYS ->
-                        "Lay a wide or unfolded screen between you, one at each end: their half is turned round to face them."
-                    ConversationLayout.SIDE_BY_SIDE -> "One column per language, for a wide or unfolded screen you both look at."
-                    ConversationLayout.TRANSCRIPT -> "Original, pronunciation and translation together, for following along yourself."
-                },
+                stringResource(R.string.settings_background_listening),
                 style = MaterialTheme.typography.bodySmall, color = muted,
             )
-
-            SectionTitle("Theme")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ThemeMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = hostState.themeMode == mode,
-                        onClick = { onSetTheme(mode) },
-                        label = { Text(if (mode == ThemeMode.OLED) "Black" else mode.label) },
-                    )
-                }
-            }
-            Text(
-                "System follows the phone; Black is pure #000000, for OLED screens.",
-                style = MaterialTheme.typography.bodySmall, color = muted,
-            )
-
-            SectionTitle("Languages")
-            if (settings.mode == ConversationMode.UNIVERSAL) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                        Text("All ${TranslateLanguage.getAllLanguages().size} languages")
-                        Text("Anything you hear, into English", style = MaterialTheme.typography.bodySmall, color = muted)
-                    }
-                    TextButton(onClick = { onPick(Side.THEIRS) }) { Text("Change") }
-                }
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("You speak", Modifier.weight(1f))
-                    OutlinedButton(onClick = { onPick(Side.MINE) }) { Text(LanguageNames.english(settings.myLanguage)) }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("They speak", Modifier.weight(1f))
-                    OutlinedButton(onClick = { onPick(Side.THEIRS) }) { Text(LanguageNames.english(settings.theirLanguage)) }
-                }
-                if (settings.myLanguage == "en" && settings.theirLanguage == "zh" &&
-                    settings.capabilityTier == CapabilityTier.FULL &&
-                    hostState.activeEngine != EngineChoice.AUTO_ASIAN
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "Chinese is tuned for ${EngineChoice.AUTO_ASIAN.shortName}: it hears Mandarin and English, picked per sentence.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = muted,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                        )
-                        TextButton(onClick = { onUseEngine(EngineChoice.AUTO_ASIAN) }) {
-                            Text(if (EngineChoice.AUTO_ASIAN in hostState.installedEngines) "Use" else "${EngineChoice.AUTO_ASIAN.sizeMb} MB")
-                        }
-                    }
-                }
-            }
-            SectionTitle("Translation engine")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TranslationEngine.entries.forEach { engine ->
-                    FilterChip(
-                        selected = settings.translationEngine == engine,
-                        onClick = { conversation.setTranslationEngine(engine) },
-                        label = { Text(translationEngineLabel(engine)) },
-                    )
-                }
-            }
-            Text(
-                translationEngineHint(settings.translationEngine, conversation.bergamotAvailable),
-                style = MaterialTheme.typography.bodySmall, color = muted,
-            )
-
-            val engine = hostState.activeEngine
-            val recommended = if (settings.mode == ConversationMode.UNIVERSAL) {
-                if (settings.capabilityTier == CapabilityTier.LITE) EngineChoice.SENSE_VOICE else EngineChoice.WHISPER_TURBO
-            } else {
-                EngineChoice.recommendedFor(settings.myLanguage, settings.theirLanguage, hostState.installedEngines, settings.capabilityTier)
-            }
-            SectionTitle("Lite mode")
-            val lite = settings.capabilityTier == CapabilityTier.LITE
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "Lite mode — this device's hardware",
-                        color = if (lite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        if (lite) {
-                            "On: runs SenseVoice — Mandarin, Cantonese, English, Japanese and Korean." +
-                                if (settings.mode == ConversationMode.UNIVERSAL) " Universal mode is limited to those languages here." else ""
-                        } else {
-                            "Off: runs the full speech model. Turn on for a slower or low-memory device."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = muted,
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Switch(
-                    checked = lite,
-                    onCheckedChange = { on -> conversation.setCapabilityTier(if (on) CapabilityTier.LITE else CapabilityTier.FULL) },
-                )
-            }
-            SectionTitle("Speech model")
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(engine.displayName)
-                    Text(
-                        "~${engine.sizeMb} MB · " + if (engine in hostState.installedEngines) "on this phone" else "downloads once",
-                        style = MaterialTheme.typography.bodySmall, color = muted,
-                    )
-                }
-                TextButton(onClick = onChangeModel) { Text("Change") }
-            }
-            if (settings.mode == ConversationMode.UNIVERSAL) {
-                if (settings.capabilityTier == CapabilityTier.LITE) {
-                    Text(
-                        "Lite mode runs SenseVoice: Mandarin, Cantonese, English, Japanese and Korean. " +
-                            "Languages beyond those need the full model.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = muted,
-                    )
-                } else {
-                    Text(
-                        if (engine in MULTILINGUAL_ENGINES) "It hears languages from all over, not only this pair."
-                        else "It only hears ${engine.languages}; ${recommended.shortName} (${recommended.approximateSize}) hears any language.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (engine in MULTILINGUAL_ENGINES) muted else MaterialTheme.colorScheme.error,
-                    )
-                    if (engine !in MULTILINGUAL_ENGINES) {
-                        TextButton(onClick = { onUseEngine(EngineChoice.WHISPER_TURBO) }) {
-                            Text("Use ${recommended.shortName} (${recommended.sizeMb} MB)")
-                        }
-                    }
-                }
-            } else {
-                Text(
-                    if (engine.understands(settings.myLanguage) && engine.understands(settings.theirLanguage)) "It understands both languages."
-                    else "It can't hear ${listOf(settings.myLanguage, settings.theirLanguage).filterNot(engine::understands).joinToString(" or ") { LanguageNames.english(it) }}; " +
-                        "${recommended.shortName} (${recommended.approximateSize}) can.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (engine.understands(settings.myLanguage) && engine.understands(settings.theirLanguage)) muted else MaterialTheme.colorScheme.error,
-                )
-            }
-
-            SectionTitle("Model folder")
-            ModelFolderSection()
-            SectionTitle("Microphone")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = hostState.selectedInputKey == null,
-                    onClick = { onSetInput(null) },
-                    label = { Text("Automatic") },
-                )
-                hostState.inputDevices.forEach { device ->
-                    FilterChip(
-                        selected = hostState.selectedInputKey == device.key,
-                        onClick = { onSetInput(device.key) },
-                        label = { Text(device.name) },
-                    )
-                }
-            }
-            Text(
-                "Automatic lets the phone pick: the built-in mic, a headset, or a USB microphone when one is " +
-                    "plugged in.",
-                style = MaterialTheme.typography.bodySmall, color = muted,
-            )
-
-            SectionTitle("Microphone channels")
-            val maxChannels = maxOf(2, micChannels)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(1, 2, 4, 6, 8).filter { it <= maxChannels }.forEach { n ->
-                    FilterChip(selected = settings.channels == n, onClick = { conversation.setChannels(n) }, label = { Text("$n") })
-                }
-            }
-            Text(
-                "1: one microphone; people are told apart by the sound of their voice. " +
-                    "2 or more: one mic per person — e.g. a two-transmitter wireless kit in stereo mode, a " +
-                    "multi-channel USB interface, or the phone's own top and bottom mics with the phone between " +
-                    "you. Each channel is one speaker, and speech that leaks into the other mics is ignored. " +
-                    "Recording from: " +
-                    (hostState.inputDevices.firstOrNull { it.key == hostState.selectedInputKey }?.let { "${it.name}." } ?: "the phone's own choice."),
-                style = MaterialTheme.typography.bodySmall, color = muted,
-            )
-
-            SectionTitle("Thinking pause")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(0, 3, 5, 8).forEach { seconds ->
-                    FilterChip(
-                        selected = settings.thinkingPause == seconds,
-                        onClick = { conversation.setThinkingPause(seconds) },
-                        label = { Text(if (seconds == 0) "Off" else "$seconds s") },
-                    )
-                }
-            }
-            Text(
-                "When someone stops mid-sentence, their turn is held open this long (the ring round the " +
-                    "microphone drains) so they can find their words; it's translated when they finish the " +
-                    "sentence or the time runs out. Finished sentences are translated straight away.",
-                style = MaterialTheme.typography.bodySmall, color = muted,
-            )
-
-            SectionTitle("Cover screen")
+            HorizontalDivider(Modifier.padding(top = 12.dp))
             ToggleRow(
-                title = "Show their side on the cover screen",
-                subtitle = "On an unfolded foldable, the outside screen shows the person opposite the conversation in " +
-                    "their language, and the inside is yours. Stand the phone half open like a laptop and the " +
-                    "flat half holds the controls. This phone: ${state.cover.label.replaceFirstChar { it.lowercase() }}.",
-                checked = settings.coverScreen,
-                onChange = conversation::setCoverScreen,
+                title = stringResource(R.string.settings_open_on_unfold),
+                subtitle = stringResource(R.string.settings_open_on_unfold_hint),
+                checked = settings.openOnUnfold,
+                onChange = conversation::setOpenOnUnfold,
             )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Turn its picture", Modifier.weight(1f))
-                listOf(0, 1, 2, 3).forEach { turns ->
-                    FilterChip(
-                        selected = settings.coverRotation == turns,
-                        onClick = { conversation.setCoverRotation(turns) },
-                        label = { Text("${turns * 90}°") },
-                    )
-                }
-            }
+            // endregion
 
-            SectionTitle("Even Realities G1 glasses")
+            // region Speech & voice
+            SectionTitle(stringResource(R.string.settings_section_speech))
+            SpeechModelSection(settings, hostState, onChangeModel, onUseEngine)
+            LiteModeSection(conversation, settings)
             ToggleRow(
-                title = "Show the conversation on the glasses",
-                subtitle = when (val g = glasses) {
-                    is GlassesStatus.Connected ->
-                        "Connected to ${g.name}${g.battery?.let { " · $it%" } ?: ""}. The glasses show five lines of 40 characters, " +
-                            "newest at the bottom; the phone keeps its own screen."
-                    GlassesStatus.Scanning -> "Looking for the glasses…"
-                    is GlassesStatus.Connecting -> "Connecting to ${g.name}…"
-                    GlassesStatus.NotFound -> "Not found: turn them on, and quit the Even Realities app (it holds the connection)."
-                    GlassesStatus.Disconnected -> "The glasses disconnected. Turn them on again."
-                    is GlassesStatus.Failed -> "Couldn't reach them: ${g.message}"
-                    GlassesStatus.NeedsPermission -> "Bluetooth permission is needed to find them."
-                    else -> "Five lines of 40 characters: the newest words at the bottom, older ones scrolling off the top."
-                },
-                checked = settings.glasses,
-                onChange = onToggleGlasses,
-            )
-            if (settings.glasses) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
-                    GlassesScope.entries.forEach { scope ->
-                        FilterChip(
-                            selected = settings.glassesScope == scope,
-                            onClick = { conversation.setGlassesScope(scope) },
-                            label = { Text(scope.label) },
-                        )
-                    }
-                }
-                Text(settings.glassesScope.description, style = MaterialTheme.typography.bodySmall, color = muted)
-                GlassesPreview(state)
-                when (glasses) {
-                    GlassesStatus.NotFound, GlassesStatus.Disconnected, GlassesStatus.NeedsPermission -> {
-                        TextButton(onClick = onLookForGlasses) { Text("Look for the glasses again") }
-                    }
-                    is GlassesStatus.Failed -> TextButton(onClick = onLookForGlasses) { Text("Try again") }
-                    else -> {}
-                }
-            }
-
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
-            ToggleRow(
-                title = "Tell voices apart",
-                subtitle = "With one channel, recognise who is speaking by their voice and number them Speaker 1, 2… " +
-                    "Downloads a ${com.voicepad.app.conversation.SpeakerEmbedder.SIZE_LABEL} voice model once; runs on the phone. " +
-                    "Off: turns are labelled by language.",
+                title = stringResource(R.string.settings_identify_voices),
+                subtitle = stringResource(
+                    R.string.settings_identify_voices_hint,
+                    com.voicepad.app.conversation.SpeakerEmbedder.SIZE_LABEL,
+                ),
                 checked = settings.identifyVoices,
                 onChange = conversation::setIdentifyVoices,
             )
             SpeechSettings(conversation, settings)
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            // endregion
+
+            // region Display
+            SectionTitle(stringResource(R.string.settings_section_display))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.settings_text_size), Modifier.weight(1f))
+                IconButton(onClick = { conversation.setTextSize(settings.textSize - 4) }) {
+                    Icon(Icons.Default.Remove, stringResource(R.string.cd_smaller))
+                }
+                Text("${settings.textSize}", style = MaterialTheme.typography.titleMedium)
+                IconButton(onClick = { conversation.setTextSize(settings.textSize + 4) }) {
+                    Icon(Icons.Default.Add, stringResource(R.string.cd_bigger))
+                }
+            }
+            LayoutSection(conversation, state, muted)
+            ThemeSection(hostState, onSetTheme, muted)
+            CoverSection(conversation, settings, state, muted)
+            GlassesSection(conversation, settings, glasses, state, onToggleGlasses, onLookForGlasses, muted)
             val systemAnimations = rememberSystemAnimationsOn()
             ToggleRow(
-                title = "Animate even when the phone's animations are off",
-                subtitle = (if (systemAnimations) "The phone's animations are on, so the stage animates already. "
-                else "The phone's animations are off right now (often power saving), so the glow, the flickering " +
-                    "text while a translation is on its way and the thinking dots are switched off. ") +
-                    "Turn this on to show them anyway.",
+                title = stringResource(R.string.settings_force_animations),
+                subtitle = stringResource(
+                    if (systemAnimations) R.string.settings_force_animations_hint_on
+                    else R.string.settings_force_animations_hint_off,
+                ),
                 checked = settings.forceAnimations,
                 onChange = conversation::setForceAnimations,
             )
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
-            ToggleRow(
-                title = "Open when the phone is unfolded",
-                subtitle = "On a foldable, unfolding the phone starts listening again; folding it pauses.",
-                checked = settings.openOnUnfold,
-                onChange = conversation::setOpenOnUnfold,
-            )
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            // endregion
+
+            // region Storage
+            SectionTitle(stringResource(R.string.settings_section_storage))
+            HistoryRowInSettings(onOpenHistory)
+            RetentionSection(store, muted)
+            TextButton(onClick = { conversation.clearTurns(); onDismiss() }) {
+                Text(stringResource(R.string.action_clear_screen))
+            }
             Text(
-                "Listening carries on with the app in the background or the phone locked: a Conversation " +
-                    "notification stays in the status bar, with Pause and Leave. Leaving conversation mode stops it.",
+                stringResource(R.string.settings_clear_screen_hint),
                 style = MaterialTheme.typography.bodySmall, color = muted,
             )
-            TextButton(onClick = { conversation.clearTurns(); onDismiss() }) { Text("Clear the screen") }
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            // endregion
+
+            // region Model folder
+            SectionTitle(stringResource(R.string.settings_section_model_folder))
+            ModelFolderSection()
+            // endregion
+
+            // region About
+            SectionTitle(stringResource(R.string.settings_section_about))
             Text(stringResource(R.string.app_tagline), style = MaterialTheme.typography.titleSmall)
-            Text("Version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = muted)
+            Text(
+                stringResource(R.string.settings_version, BuildConfig.VERSION_NAME),
+                style = MaterialTheme.typography.bodySmall, color = muted,
+            )
             Spacer(Modifier.height(32.dp))
+            // endregion
         }
     }
 }
 
-/** Archive names the app knows how to unpack, for listing what the folder holds. */
+/** Who speaks what: the universal rule, or the pair picked by hand. */
+@Composable
+private fun LanguagesSection(
+    settings: ConversationController.Settings,
+    hostState: TranslatorHost.UiState,
+    onPick: (Side) -> Unit,
+    onUseEngine: (EngineChoice) -> Unit,
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    if (settings.mode == ConversationMode.UNIVERSAL) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(20.dp))
+            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                Text(stringResource(R.string.picker_all_languages, TranslateLanguage.getAllLanguages().size))
+                Text(
+                    stringResource(R.string.picker_universal_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = muted,
+                )
+            }
+            TextButton(onClick = { onPick(Side.THEIRS) }) { Text(stringResource(R.string.action_change)) }
+        }
+    } else {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.label_you_speak), Modifier.weight(1f))
+            OutlinedButton(onClick = { onPick(Side.MINE) }) { Text(LanguageNames.english(settings.myLanguage)) }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.label_they_speak), Modifier.weight(1f))
+            OutlinedButton(onClick = { onPick(Side.THEIRS) }) { Text(LanguageNames.english(settings.theirLanguage)) }
+        }
+        if (settings.myLanguage == "en" && settings.theirLanguage == "zh" &&
+            settings.capabilityTier == CapabilityTier.FULL &&
+            hostState.activeEngine != EngineChoice.AUTO_ASIAN
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.settings_chinese_tuned, EngineChoice.AUTO_ASIAN.shortName),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = muted,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                )
+                TextButton(onClick = { onUseEngine(EngineChoice.AUTO_ASIAN) }) {
+                    Text(
+                        if (EngineChoice.AUTO_ASIAN in hostState.installedEngines) stringResource(R.string.action_use)
+                        else stringResource(R.string.size_mb, EngineChoice.AUTO_ASIAN.sizeMb),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Which machine translates: Google ML Kit, the offline Bergamot, or Auto. */
+@Composable
+private fun EngineSection(conversation: ConversationController, settings: ConversationController.Settings) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 14.dp)) {
+        Text(stringResource(R.string.settings_translation_engine), Modifier.weight(1f))
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TranslationEngine.entries.forEach { engine ->
+            FilterChip(
+                selected = settings.translationEngine == engine,
+                onClick = { conversation.setTranslationEngine(engine) },
+                label = { Text(stringResource(translationEngineLabel(engine))) },
+            )
+        }
+    }
+    Text(
+        stringResource(translationEngineHint(settings.translationEngine, conversation.bergamotAvailable)),
+        style = MaterialTheme.typography.bodySmall, color = muted,
+    )
+}
+
+/** Which microphone, and how many channels it records. */
+@Composable
+private fun MicrophoneSection(
+    hostState: TranslatorHost.UiState,
+    settings: ConversationController.Settings,
+    micChannels: Int,
+    onSetInput: (String?) -> Unit,
+    conversation: ConversationController,
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Text(stringResource(R.string.settings_microphone), modifier = Modifier.padding(top = 14.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(
+            selected = hostState.selectedInputKey == null,
+            onClick = { onSetInput(null) },
+            label = { Text(stringResource(R.string.settings_microphone_automatic)) },
+        )
+        hostState.inputDevices.forEach { device ->
+            FilterChip(
+                selected = hostState.selectedInputKey == device.key,
+                onClick = { onSetInput(device.key) },
+                label = { Text(device.name) },
+            )
+        }
+    }
+    Text(
+        stringResource(R.string.settings_microphone_hint),
+        style = MaterialTheme.typography.bodySmall, color = muted,
+    )
+
+    Text(stringResource(R.string.settings_microphone_channels), modifier = Modifier.padding(top = 14.dp))
+    val maxChannels = maxOf(2, micChannels)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(1, 2, 4, 6, 8).filter { it <= maxChannels }.forEach { n ->
+            FilterChip(selected = settings.channels == n, onClick = { conversation.setChannels(n) }, label = { Text("$n") })
+        }
+    }
+    val recordingFrom = hostState.inputDevices.firstOrNull { it.key == hostState.selectedInputKey }
+        ?.let { stringResource(R.string.settings_recording_from_device, it.name) }
+        ?: stringResource(R.string.settings_recording_from_phone)
+    Text(
+        stringResource(R.string.settings_channels_hint, recordingFrom),
+        style = MaterialTheme.typography.bodySmall, color = muted,
+    )
+}
+
+@Composable
+private fun ThinkingPauseSection(conversation: ConversationController, settings: ConversationController.Settings) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Text(stringResource(R.string.settings_thinking_pause), modifier = Modifier.padding(top = 14.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(0, 3, 5, 8).forEach { seconds ->
+            FilterChip(
+                selected = settings.thinkingPause == seconds,
+                onClick = { conversation.setThinkingPause(seconds) },
+                label = {
+                    Text(
+                        if (seconds == 0) stringResource(R.string.label_off)
+                        else stringResource(R.string.seconds_short, seconds),
+                    )
+                },
+            )
+        }
+    }
+    Text(
+        stringResource(R.string.settings_thinking_pause_hint),
+        style = MaterialTheme.typography.bodySmall, color = muted,
+    )
+}
+
+/** The speech model on the phone, and what to do when it can't hear the pair. */
+@Composable
+private fun SpeechModelSection(
+    settings: ConversationController.Settings,
+    hostState: TranslatorHost.UiState,
+    onChangeModel: () -> Unit,
+    onUseEngine: (EngineChoice) -> Unit,
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val engine = hostState.activeEngine
+    val recommended = if (settings.mode == ConversationMode.UNIVERSAL) {
+        if (settings.capabilityTier == CapabilityTier.LITE) EngineChoice.SENSE_VOICE else EngineChoice.WHISPER_TURBO
+    } else {
+        EngineChoice.recommendedFor(settings.myLanguage, settings.theirLanguage, hostState.installedEngines, settings.capabilityTier)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(engine.displayName)
+            Text(
+                stringResource(
+                    R.string.settings_model_size,
+                    engine.sizeMb,
+                    stringResource(if (engine in hostState.installedEngines) R.string.label_on_this_phone else R.string.label_downloads_once),
+                ),
+                style = MaterialTheme.typography.bodySmall, color = muted,
+            )
+        }
+        TextButton(onClick = onChangeModel) { Text(stringResource(R.string.action_change)) }
+    }
+    if (settings.mode == ConversationMode.UNIVERSAL) {
+        if (settings.capabilityTier == CapabilityTier.LITE) {
+            Text(
+                stringResource(R.string.settings_lite_universal_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = muted,
+            )
+        } else {
+            Text(
+                if (engine in MULTILINGUAL_ENGINES) stringResource(R.string.settings_model_multilingual)
+                else stringResource(R.string.settings_model_limited, engine.languages, recommended.shortName, recommended.approximateSize),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (engine in MULTILINGUAL_ENGINES) muted else MaterialTheme.colorScheme.error,
+            )
+            if (engine !in MULTILINGUAL_ENGINES) {
+                TextButton(onClick = { onUseEngine(EngineChoice.WHISPER_TURBO) }) {
+                    Text(stringResource(R.string.action_use_model_size, recommended.shortName, recommended.sizeMb))
+                }
+            }
+        }
+    } else {
+        val understandsBoth = engine.understands(settings.myLanguage) && engine.understands(settings.theirLanguage)
+        Text(
+            if (understandsBoth) stringResource(R.string.settings_model_understands_both)
+            else stringResource(
+                R.string.settings_model_cannot_hear,
+                listOf(settings.myLanguage, settings.theirLanguage)
+                    .filterNot(engine::understands)
+                    .joinToString(" or ") { LanguageNames.english(it) },
+                recommended.shortName,
+                recommended.approximateSize,
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (understandsBoth) muted else MaterialTheme.colorScheme.error,
+        )
+    }
+}
+
+/** SenseVoice instead of the big model, for a slower or low-memory phone. */
+@Composable
+private fun LiteModeSection(conversation: ConversationController, settings: ConversationController.Settings) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val lite = settings.capabilityTier == CapabilityTier.LITE
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 14.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                stringResource(R.string.settings_lite_title),
+                color = if (lite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                if (lite) {
+                    stringResource(R.string.settings_lite_on) +
+                        if (settings.mode == ConversationMode.UNIVERSAL) stringResource(R.string.settings_lite_on_universal) else ""
+                } else {
+                    stringResource(R.string.settings_lite_off)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = muted,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(
+            checked = lite,
+            onCheckedChange = { on -> conversation.setCapabilityTier(if (on) CapabilityTier.LITE else CapabilityTier.FULL) },
+        )
+    }
+}
+
+/** How the conversation is laid out on the screen, and what that layout is for. */
+@Composable
+private fun LayoutSection(
+    conversation: ConversationController,
+    state: ConversationController.UiState,
+    muted: androidx.compose.ui.graphics.Color,
+) {
+    Text(stringResource(R.string.settings_layout), modifier = Modifier.padding(top = 14.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ConversationLayout.entries.forEach { layout ->
+            FilterChip(
+                selected = state.layout == layout,
+                onClick = { conversation.setLayout(layout) },
+                label = { Text(stringResource(layoutLabel(layout))) },
+            )
+        }
+    }
+    Text(
+        stringResource(layoutHint(state.layout)),
+        style = MaterialTheme.typography.bodySmall, color = muted,
+    )
+}
+
+@StringRes
+private fun layoutLabel(layout: ConversationLayout): Int = when (layout) {
+    ConversationLayout.SUBTITLE -> R.string.layout_subtitle
+    ConversationLayout.FACE_TO_FACE -> R.string.layout_face_to_face
+    ConversationLayout.FACE_TO_FACE_SIDEWAYS -> R.string.layout_face_to_face_sideways
+    ConversationLayout.SIDE_BY_SIDE -> R.string.layout_side_by_side
+    ConversationLayout.TRANSCRIPT -> R.string.layout_transcript
+}
+
+@StringRes
+private fun layoutHint(layout: ConversationLayout): Int = when (layout) {
+    ConversationLayout.SUBTITLE -> R.string.layout_subtitle_hint
+    ConversationLayout.FACE_TO_FACE -> R.string.layout_face_to_face_hint
+    ConversationLayout.FACE_TO_FACE_SIDEWAYS -> R.string.layout_face_to_face_sideways_hint
+    ConversationLayout.SIDE_BY_SIDE -> R.string.layout_side_by_side_hint
+    ConversationLayout.TRANSCRIPT -> R.string.layout_transcript_hint
+}
+
+@Composable
+private fun ThemeSection(
+    hostState: TranslatorHost.UiState,
+    onSetTheme: (ThemeMode) -> Unit,
+    muted: androidx.compose.ui.graphics.Color,
+) {
+    Text(stringResource(R.string.settings_theme), modifier = Modifier.padding(top = 14.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ThemeMode.entries.forEach { mode ->
+            FilterChip(
+                selected = hostState.themeMode == mode,
+                onClick = { onSetTheme(mode) },
+                label = { Text(stringResource(themeLabel(mode))) },
+            )
+        }
+    }
+    Text(
+        stringResource(R.string.settings_theme_hint),
+        style = MaterialTheme.typography.bodySmall, color = muted,
+    )
+}
+
+@StringRes
+private fun themeLabel(mode: ThemeMode): Int = when (mode) {
+    ThemeMode.SYSTEM -> R.string.theme_system
+    ThemeMode.LIGHT -> R.string.theme_light
+    ThemeMode.DARK -> R.string.theme_dark
+    ThemeMode.OLED -> R.string.theme_black
+}
+
+@StringRes
+private fun coverLabel(cover: ConversationController.Cover): Int = when (cover) {
+    ConversationController.Cover.UNKNOWN -> R.string.cover_state_unknown
+    ConversationController.Cover.UNSUPPORTED -> R.string.cover_state_unsupported
+    ConversationController.Cover.UNAVAILABLE -> R.string.cover_state_unavailable
+    ConversationController.Cover.AVAILABLE -> R.string.cover_state_available
+    ConversationController.Cover.ACTIVE -> R.string.cover_state_active
+}
+
+/** A foldable's outside screen, showing the person opposite their side of the conversation. */
+@Composable
+private fun CoverSection(
+    conversation: ConversationController,
+    settings: ConversationController.Settings,
+    state: ConversationController.UiState,
+    muted: androidx.compose.ui.graphics.Color,
+) {
+    Text(stringResource(R.string.settings_cover_screen), modifier = Modifier.padding(top = 14.dp))
+    ToggleRow(
+        title = stringResource(R.string.settings_cover_title),
+        subtitle = stringResource(R.string.settings_cover_hint, stringResource(coverLabel(state.cover))),
+        checked = settings.coverScreen,
+        onChange = conversation::setCoverScreen,
+    )
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.settings_cover_rotation), Modifier.weight(1f))
+        listOf(0, 1, 2, 3).forEach { turns ->
+            FilterChip(
+                selected = settings.coverRotation == turns,
+                onClick = { conversation.setCoverRotation(turns) },
+                label = { Text("${turns * 90}°") },
+            )
+        }
+    }
+}
+
+/** Even Realities G1 glasses: the conversation as a private subtitle track. */
+@Composable
+private fun GlassesSection(
+    conversation: ConversationController,
+    settings: ConversationController.Settings,
+    glasses: GlassesStatus,
+    state: ConversationController.UiState,
+    onToggleGlasses: (Boolean) -> Unit,
+    onLookForGlasses: () -> Unit,
+    muted: androidx.compose.ui.graphics.Color,
+) {
+    Text(stringResource(R.string.settings_glasses), modifier = Modifier.padding(top = 14.dp))
+    ToggleRow(
+        title = stringResource(R.string.settings_glasses_title),
+        subtitle = when (val g = glasses) {
+            is GlassesStatus.Connected -> stringResource(
+                R.string.settings_glasses_hint_connected,
+                g.name,
+                g.battery?.let { stringResource(R.string.settings_glasses_battery_suffix, it) } ?: "",
+            )
+            GlassesStatus.Scanning -> stringResource(R.string.settings_glasses_hint_scanning)
+            is GlassesStatus.Connecting -> stringResource(R.string.settings_glasses_hint_connecting, g.name)
+            GlassesStatus.NotFound -> stringResource(R.string.settings_glasses_hint_not_found)
+            GlassesStatus.Disconnected -> stringResource(R.string.settings_glasses_hint_disconnected)
+            is GlassesStatus.Failed -> stringResource(R.string.settings_glasses_hint_failed, g.message)
+            GlassesStatus.NeedsPermission -> stringResource(R.string.settings_glasses_hint_permission)
+            else -> stringResource(R.string.settings_glasses_hint_default)
+        },
+        checked = settings.glasses,
+        onChange = onToggleGlasses,
+    )
+    if (settings.glasses) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+            GlassesScope.entries.forEach { scope ->
+                FilterChip(
+                    selected = settings.glassesScope == scope,
+                    onClick = { conversation.setGlassesScope(scope) },
+                    label = { Text(stringResource(glassesScopeLabel(scope))) },
+                )
+            }
+        }
+        Text(
+            stringResource(glassesScopeDescription(settings.glassesScope)),
+            style = MaterialTheme.typography.bodySmall, color = muted,
+        )
+        GlassesPreview(state)
+        when (glasses) {
+            GlassesStatus.NotFound, GlassesStatus.Disconnected, GlassesStatus.NeedsPermission -> {
+                TextButton(onClick = onLookForGlasses) { Text(stringResource(R.string.action_look_for_glasses)) }
+            }
+            is GlassesStatus.Failed -> TextButton(onClick = onLookForGlasses) { Text(stringResource(R.string.action_try_again)) }
+            else -> {}
+        }
+    }
+}
+
+@StringRes
+private fun glassesScopeLabel(scope: GlassesScope): Int = when (scope) {
+    GlassesScope.THEM -> R.string.settings_glasses_scope_them
+    GlassesScope.BOTH -> R.string.settings_glasses_scope_both
+    GlassesScope.LEARNING -> R.string.settings_glasses_scope_learning
+}
+
+@StringRes
+private fun glassesScopeDescription(scope: GlassesScope): Int = when (scope) {
+    GlassesScope.THEM -> R.string.settings_glasses_scope_them_hint
+    GlassesScope.BOTH -> R.string.settings_glasses_scope_both_hint
+    GlassesScope.LEARNING -> R.string.settings_glasses_scope_learning_hint
+}
+
+
+/**
+ * How long conversations are kept.
+ *
+ * The cleanup runs when the app starts and the moment this changes, so choosing
+ * a limit takes effect at once. Starred conversations are the one thing it
+ * never removes; the default (Off) removes nothing.
+ */
+@Composable
+private fun RetentionSection(store: NoteStore, muted: androidx.compose.ui.graphics.Color) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var config by remember { mutableStateOf(NoteRetention.load(context)) }
+    var customText by remember { mutableStateOf(config.customDays.toString()) }
+    val apply: (NoteRetention.Config) -> Unit = { next ->
+        config = next
+        NoteRetention.save(context, next)
+        scope.launch { withContext(Dispatchers.IO) { store.cleanupExpired(next.days) } }
+    }
+    Text(stringResource(R.string.settings_retention_title), modifier = Modifier.padding(top = 6.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        NoteRetention.Preset.entries.forEach { preset ->
+            FilterChip(
+                selected = config.preset == preset,
+                onClick = { apply(config.copy(preset = preset)) },
+                label = { Text(stringResource(retentionPresetLabel(preset))) },
+            )
+        }
+    }
+    if (config.preset == NoteRetention.Preset.CUSTOM) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+            OutlinedTextField(
+                value = customText,
+                onValueChange = { text ->
+                    val digits = text.filter(Char::isDigit).take(5)
+                    customText = digits
+                    digits.toLongOrNull()?.let { days ->
+                        apply(config.copy(customDays = days.coerceIn(NoteRetention.MIN_CUSTOM_DAYS, NoteRetention.MAX_CUSTOM_DAYS)))
+                    }
+                },
+                label = { Text(stringResource(R.string.settings_retention_days)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.width(140.dp),
+            )
+        }
+    }
+    Text(
+        stringResource(if (config.days == null) R.string.settings_retention_hint_off else R.string.settings_retention_hint_on),
+        style = MaterialTheme.typography.bodySmall, color = muted,
+    )
+}
+
+@StringRes
+private fun retentionPresetLabel(preset: NoteRetention.Preset): Int = when (preset) {
+    NoteRetention.Preset.OFF -> R.string.retention_off
+    NoteRetention.Preset.DAY -> R.string.retention_day
+    NoteRetention.Preset.WEEK -> R.string.retention_week
+    NoteRetention.Preset.MONTH -> R.string.retention_month
+    NoteRetention.Preset.YEAR -> R.string.retention_year
+    NoteRetention.Preset.CUSTOM -> R.string.retention_custom
+}
+
+
 private val MODEL_ARCHIVE_NAMES: List<String> =
     EngineChoice.entries.flatMap { it.components }.map { it.archive }.filter { it.isNotEmpty() }.distinct()
 
 private val VOICE_ARCHIVE_NAMES: List<String> = LocalVoice.entries.map { it.archive }
 
 /** What the folder holds under [top]: whole models, and raw .tar.bz2 files it will unpack. */
-private suspend fun folderContents(folder: ModelFolder, top: String, candidates: List<String>): List<String> {
+private suspend fun folderContents(context: android.content.Context, folder: ModelFolder, top: String, candidates: List<String>): List<String> {
     val dirs = folder.listDirs(top)
     val raws = folder.rawArchives(top, candidates).filterNot { it in dirs }
-    return dirs.map { "$it (unpacked)" } + raws.map { "$it.tar.bz2 (will be unpacked)" }
+    return dirs.map { context.getString(R.string.model_folder_unpacked, it) } +
+        raws.map { context.getString(R.string.model_folder_will_unpack, it) }
 }
 
 /**
@@ -1798,41 +2117,59 @@ private fun ModelFolderSection() {
             models = emptyList()
             voices = emptyList()
         } else {
-            models = folderContents(folder, ModelArchivePaths.MODELS, MODEL_ARCHIVE_NAMES)
-            voices = folderContents(folder, ModelArchivePaths.VOICES, VOICE_ARCHIVE_NAMES)
+            models = folderContents(context, folder, ModelArchivePaths.MODELS, MODEL_ARCHIVE_NAMES)
+            voices = folderContents(context, folder, ModelArchivePaths.VOICES, VOICE_ARCHIVE_NAMES)
         }
     }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(state.folderName ?: "Not set")
+            Text(state.folderName ?: stringResource(R.string.model_folder_not_set))
             Text(
                 when {
-                    state.unavailable -> "The folder can't be reached now. Choose it again."
+                    state.unavailable -> stringResource(R.string.model_folder_unreachable)
                     state.busy != null -> state.busy.orEmpty()
-                    state.folderName != null -> "Downloads are copied here, and anything put here is unpacked instead of downloaded."
-                    else -> "Optional: a folder that keeps the models outside the app, so they survive a reinstall."
+                    state.folderName != null -> stringResource(R.string.model_folder_set_hint)
+                    else -> stringResource(R.string.model_folder_optional_hint)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = if (state.unavailable) MaterialTheme.colorScheme.error else muted,
             )
         }
-        TextButton(onClick = { pickFolder.launch(null) }) { Text(if (state.folderName == null) "Choose" else "Change") }
+        TextButton(onClick = { pickFolder.launch(null) }) {
+            Text(
+                if (state.folderName == null) stringResource(R.string.action_choose)
+                else stringResource(R.string.action_change),
+            )
+        }
     }
     if (state.folderName != null && !state.unavailable) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = folder::writeReadme) { Text("Write README") }
-            TextButton(onClick = folder::forget) { Text("Forget") }
+            TextButton(onClick = folder::writeReadme) { Text(stringResource(R.string.action_write_readme)) }
+            TextButton(onClick = folder::forget) { Text(stringResource(R.string.action_forget)) }
         }
         Text(
-            "Copy the .tar.bz2 files listed in the folder's README into it: the app will unpack them instead of downloading.",
+            stringResource(R.string.model_folder_copy_hint),
             style = MaterialTheme.typography.bodySmall, color = muted,
         )
         if (models.isEmpty() && voices.isEmpty()) {
-            Text("Nothing recognised in the folder yet.", style = MaterialTheme.typography.bodySmall, color = muted)
+            Text(
+                stringResource(R.string.model_folder_nothing),
+                style = MaterialTheme.typography.bodySmall, color = muted,
+            )
         } else {
-            models.forEach { Text("Models: $it", style = MaterialTheme.typography.bodySmall, color = muted) }
-            voices.forEach { Text("Voices: $it", style = MaterialTheme.typography.bodySmall, color = muted) }
+            models.forEach {
+                Text(
+                    stringResource(R.string.model_folder_models, it),
+                    style = MaterialTheme.typography.bodySmall, color = muted,
+                )
+            }
+            voices.forEach {
+                Text(
+                    stringResource(R.string.model_folder_voices, it),
+                    style = MaterialTheme.typography.bodySmall, color = muted,
+                )
+            }
         }
     }
     state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
@@ -1844,20 +2181,19 @@ private fun SectionTitle(text: String) {
 }
 
 /** Plain labels for the three translation engines. */
-private fun translationEngineLabel(engine: TranslationEngine): String = when (engine) {
-    TranslationEngine.AUTO -> "Auto"
-    TranslationEngine.BERGAMOT -> "Offline (Bergamot)"
-    TranslationEngine.MLKIT -> "Google ML Kit"
+@StringRes
+private fun translationEngineLabel(engine: TranslationEngine): Int = when (engine) {
+    TranslationEngine.AUTO -> R.string.engine_auto
+    TranslationEngine.BERGAMOT -> R.string.engine_bergamot
+    TranslationEngine.MLKIT -> R.string.engine_mlkit
 }
 
-private fun translationEngineHint(engine: TranslationEngine, bergamotAvailable: Boolean): String = when (engine) {
-    TranslationEngine.AUTO ->
-        "Chinese ↔ English uses Google ML Kit, falling back to the fully-offline Bergamot engine when Google isn't available."
-    TranslationEngine.MLKIT ->
-        "Google ML Kit only: each language pair downloads a small pack the first time it's used."
+@StringRes
+private fun translationEngineHint(engine: TranslationEngine, bergamotAvailable: Boolean): Int = when (engine) {
+    TranslationEngine.AUTO -> R.string.engine_hint_auto
+    TranslationEngine.MLKIT -> R.string.engine_hint_mlkit
     TranslationEngine.BERGAMOT ->
-        if (bergamotAvailable) "Chinese ↔ English translates fully offline with Bergamot; other languages still use Google ML Kit."
-        else "Offline Chinese ↔ English isn't bundled on this phone, so Chinese still uses Google ML Kit."
+        if (bergamotAvailable) R.string.engine_hint_bergamot_available else R.string.engine_hint_bergamot_unavailable
 }
 
 @Composable
@@ -1878,17 +2214,14 @@ private fun SpeechSettings(conversation: ConversationController, settings: Conve
     val speech by conversation.speech.state.collectAsStateWithLifecycle()
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     ToggleRow(
-        title = "Read translations aloud",
-        subtitle = "Says each translation once its speaker pauses. The microphone ignores the phone's own voice " +
-            "meanwhile, so speak after it finishes. Tap the speaker icon on any turn to hear it again.",
+        title = stringResource(R.string.settings_auto_speak),
+        subtitle = stringResource(R.string.settings_auto_speak_hint),
         checked = settings.autoSpeak,
         onChange = conversation::setAutoSpeak,
     )
     ToggleRow(
-        title = "Use on-device voices",
-        subtitle = "Kitten for English and MeloTTS for Mandarin and Cantonese, run on the phone and downloaded the first time " +
-            "they're needed. Other languages, and English words Kitten doesn't know, use the phone's own voice. " +
-            "Every clip is kept, so replaying is instant.",
+        title = stringResource(R.string.settings_local_voices),
+        subtitle = stringResource(R.string.settings_local_voices_hint),
         checked = speech.useLocalVoices,
         onChange = conversation.speech::setUseLocalVoices,
     )
@@ -1896,12 +2229,27 @@ private fun SpeechSettings(conversation: ConversationController, settings: Conve
         LocalVoice.entries.forEach { voice ->
             val status = speech.voices[voice]
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 4.dp)) {
-                Text("${voice.displayName} · ${voice.sizeLabel}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    stringResource(R.string.settings_voice_row, voice.displayName, voice.sizeLabel),
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
                 when (status) {
-                    SpeechOutput.VoiceStatus.Ready -> Text("Ready", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
-                    is SpeechOutput.VoiceStatus.Downloading -> Text("${(status.progress * 100).toInt()}%", color = muted, style = MaterialTheme.typography.bodySmall)
+                    SpeechOutput.VoiceStatus.Ready -> Text(
+                        stringResource(R.string.label_ready),
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    is SpeechOutput.VoiceStatus.Downloading -> Text(
+                        stringResource(R.string.percent, (status.progress * 100).toInt()),
+                        color = muted,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                     else -> TextButton(onClick = { conversation.speech.download(voice) }) {
-                        Text(if (status is SpeechOutput.VoiceStatus.Failed) "Retry download" else "Download")
+                        Text(
+                            if (status is SpeechOutput.VoiceStatus.Failed) stringResource(R.string.action_retry_download)
+                            else stringResource(R.string.action_download),
+                        )
                     }
                 }
             }

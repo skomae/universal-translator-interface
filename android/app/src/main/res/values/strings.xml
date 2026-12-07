@@ -1,4 +1,284 @@
 <resources>
     <string name="app_name">Universal</string>
     <string name="app_tagline">Translator International</string>
+
+    <!-- Shared actions and labels -->
+    <string name="action_ok">OK</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_try_again">Try again</string>
+    <string name="action_look_again">Look again</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_change">Change</string>
+    <string name="action_choose">Choose</string>
+    <string name="action_use">Use</string>
+    <string name="action_use_model">Use %1$s</string>
+    <string name="action_use_model_size">Use %1$s (%2$d MB)</string>
+    <string name="action_download">Download</string>
+    <string name="action_retry_download">Retry download</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_share">Share</string>
+    <string name="action_copy_crash_details">Copy crash details</string>
+    <string name="action_write_readme">Write README</string>
+    <string name="action_forget">Forget</string>
+    <string name="action_clear_screen">Clear the screen</string>
+    <string name="action_look_for_glasses">Look for the glasses again</string>
+
+    <string name="label_off">Off</string>
+    <string name="label_on_this_phone">on this phone</string>
+    <string name="label_downloads_once">downloads once</string>
+    <string name="label_one_download">one download</string>
+    <string name="label_recommended">Recommended</string>
+    <string name="label_ready">Ready</string>
+    <string name="label_you_speak">You speak</string>
+    <string name="label_they_speak">They speak</string>
+    <string name="subtitle_you">You</string>
+    <string name="subtitle_them">Them</string>
+    <string name="size_mb">%1$d MB</string>
+    <string name="percent">%1$d%%</string>
+    <string name="seconds_short">%1$d s</string>
+    <string name="minutes_short">%1$d min</string>
+
+    <!-- Conversation screen -->
+    <string name="toast_speak_on">Reading translations aloud</string>
+    <string name="toast_speak_off">Not reading aloud</string>
+    <string name="picker_what_was_it">What was it?</string>
+    <string name="their_screen_line">Their screen: %1$s</string>
+    <string name="their_screen_waiting">waiting for someone to speak</string>
+    <string name="their_screen_own_speaking">their own words, as they speak</string>
+    <string name="their_screen_own">their own words</string>
+    <string name="their_screen_translating">your words, translated as you speak</string>
+    <string name="their_screen_holding">waiting while you think</string>
+    <string name="their_screen_working">your translation, on its way</string>
+    <string name="their_screen_translation">your translation</string>
+    <string name="empty_listening">Listening</string>
+    <string name="empty_paused">Paused</string>
+    <string name="empty_speak">Speak — English appears here.</string>
+    <string name="empty_tap_mic">Tap the microphone to listen.</string>
+    <string name="suffix_speaking"> · speaking…</string>
+    <string name="suffix_thinking"> · thinking…</string>
+    <string name="suffix_translating"> · translating…</string>
+    <string name="transcript_not_translated">(not translated)</string>
+    <string name="suffix_not_translated">  (not translated)</string>
+    <string name="universal_languages_to_english">All %1$d languages → English</string>
+
+    <string name="cd_swap_languages">Swap languages</string>
+    <string name="cd_speak_on">Reading translations aloud. Tap to stop.</string>
+    <string name="cd_speak_off">Not reading aloud. Tap to read translations aloud.</string>
+    <string name="cd_glasses_on">Show the conversation on Even Realities G1 glasses.</string>
+    <string name="cd_glasses_connected">Showing on the G1 glasses. Tap to stop.</string>
+    <string name="cd_glasses_off">The G1 glasses aren\'t connected. Tap to stop showing on them.</string>
+    <string name="cd_history">History</string>
+    <string name="cd_settings">Conversation settings</string>
+    <string name="cd_mic_listening">Listening hands-free: just talk. Tap to pause listening.</string>
+    <string name="cd_mic_paused">Paused. Tap to start listening.</string>
+    <string name="cd_smaller">Smaller</string>
+    <string name="cd_bigger">Bigger</string>
+    <string name="cd_in_use">In use</string>
+    <string name="cd_generating_voice">Generating the voice</string>
+    <string name="cd_stop">Stop</string>
+    <string name="cd_say_it">Say it</string>
+
+    <string name="notice_speech_downloading">Can\'t translate yet — speech model downloading</string>
+    <string name="notice_translation_downloading">Can\'t translate yet — translation pack downloading</string>
+    <string name="notice_progress_suffix"> — %1$d%%</string>
+    <string name="notice_download_body">Translation starts automatically the moment it finishes. One-time download — after this, %1$s never needs Wi-Fi or internet again.</string>
+    <string name="status_loading_speech_model">Loading speech model…</string>
+    <string name="status_speech_model_failed">Speech model failed: %1$s</string>
+    <string name="status_engine_missing">%1$s doesn\'t understand %2$s.</string>
+    <string name="status_engine_missing_hint"> %1$s is a %2$s download.</string>
+    <string name="status_translation_unavailable">Translation unavailable: %1$s</string>
+    <string name="status_voice_model_downloading">Downloading voice model to tell speakers apart… %1$d%%</string>
+    <string name="status_loading_voice_model">Loading voice model…</string>
+    <string name="status_voice_model_failed">Can\'t tell voices apart: %1$s</string>
+    <string name="status_channels_identical">Your mic\'s channels carry the same sound, so speakers are told apart by voice instead.</string>
+    <string name="status_voice_downloading">Downloading %1$s voice… %2$d%% (the phone\'s voice speaks meanwhile)</string>
+    <string name="status_glasses_scanning">Looking for G1 glasses…</string>
+    <string name="status_glasses_connecting">Connecting to %1$s…</string>
+    <string name="status_glasses_not_found">No G1 glasses found: turn them on, and quit the Even Realities app.</string>
+    <string name="status_glasses_disconnected">The G1 glasses disconnected.</string>
+    <string name="status_glasses_failed">Glasses: %1$s</string>
+    <string name="status_glasses_permission">The glasses need permission to use Bluetooth.</string>
+    <string name="status_paused">Paused — tap the microphone to listen.</string>
+
+    <!-- Long press on a message -->
+    <string name="hearing_heard_as">Heard as %1$s</string>
+    <string name="hearing_other_language">It was another language</string>
+    <string name="hearing_other_language_detail">Read this message again as the language you choose, and translate it again.</string>
+    <string name="hearing_pin_pair">Keep this conversation in %1$s and English</string>
+    <string name="hearing_pin_pair_detail">From here on, both directions between the two, instead of anything into English.</string>
+
+    <!-- Language picker -->
+    <string name="picker_pair_title">中文 ⇄ English</string>
+    <string name="picker_pair_subtitle">Two-way. Pinyin, tuned Chinese speech, both directions.</string>
+    <string name="picker_all_languages">All %1$d languages</string>
+    <string name="picker_universal_subtitle">Anything you hear, into English</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Conversation</string>
+    <string name="settings_section_listening">Listening &amp; language</string>
+    <string name="settings_section_speech">Speech &amp; voice</string>
+    <string name="settings_section_display">Display</string>
+    <string name="settings_section_storage">Storage</string>
+    <string name="settings_section_model_folder">Model folder</string>
+    <string name="settings_section_about">About</string>
+
+    <string name="settings_text_size">Text size</string>
+    <string name="settings_chinese_tuned">Chinese is tuned for %1$s: it hears Mandarin and English, picked per sentence.</string>
+
+    <string name="settings_translation_engine">Translation engine</string>
+    <string name="engine_auto">Auto</string>
+    <string name="engine_bergamot">Offline (Bergamot)</string>
+    <string name="engine_mlkit">Google ML Kit</string>
+    <string name="engine_hint_auto">Chinese ↔ English uses Google ML Kit, falling back to the fully-offline Bergamot engine when Google isn\'t available.</string>
+    <string name="engine_hint_mlkit">Google ML Kit only: each language pair downloads a small pack the first time it\'s used.</string>
+    <string name="engine_hint_bergamot_available">Chinese ↔ English translates fully offline with Bergamot; other languages still use Google ML Kit.</string>
+    <string name="engine_hint_bergamot_unavailable">Offline Chinese ↔ English isn\'t bundled on this phone, so Chinese still uses Google ML Kit.</string>
+
+    <string name="settings_microphone">Microphone</string>
+    <string name="settings_microphone_automatic">Automatic</string>
+    <string name="settings_microphone_hint">Automatic lets the phone pick: the built-in mic, a headset, or a USB microphone when one is plugged in.</string>
+    <string name="settings_microphone_channels">Microphone channels</string>
+    <string name="settings_channels_hint">1: one microphone; people are told apart by the sound of their voice. 2 or more: one mic per person — e.g. a two-transmitter wireless kit in stereo mode, a multi-channel USB interface, or the phone\'s own top and bottom mics with the phone between you. Each channel is one speaker, and speech that leaks into the other mics is ignored. Recording from: %1$s</string>
+    <string name="settings_recording_from_device">%1$s.</string>
+    <string name="settings_recording_from_phone">the phone\'s own choice.</string>
+
+    <string name="settings_thinking_pause">Thinking pause</string>
+    <string name="settings_thinking_pause_hint">When someone stops mid-sentence, their turn is held open this long (the ring round the microphone drains) so they can find their words; it\'s translated when they finish the sentence or the time runs out. Finished sentences are translated straight away.</string>
+
+    <string name="settings_background_listening">Listening carries on with the app in the background or the phone locked: a Conversation notification stays in the status bar, with Pause and Leave. Leaving conversation mode stops it.</string>
+    <string name="settings_open_on_unfold">Open when the phone is unfolded</string>
+    <string name="settings_open_on_unfold_hint">On a foldable, unfolding the phone starts listening again; folding it pauses.</string>
+
+    <string name="settings_speech_model">Speech model</string>
+    <string name="settings_model_size">~%1$d MB · %2$s</string>
+    <string name="settings_lite_universal_hint">Lite mode runs SenseVoice: Mandarin, Cantonese, English, Japanese and Korean. Languages beyond those need the full model.</string>
+    <string name="settings_model_multilingual">It hears languages from all over, not only this pair.</string>
+    <string name="settings_model_limited">It only hears %1$s; %2$s (%3$s) hears any language.</string>
+    <string name="settings_model_understands_both">It understands both languages.</string>
+    <string name="settings_model_cannot_hear">It can\'t hear %1$s; %2$s (%3$s) can.</string>
+    <string name="settings_lite_title">Lite mode — this device\'s hardware</string>
+    <string name="settings_lite_on">On: runs SenseVoice — Mandarin, Cantonese, English, Japanese and Korean.</string>
+    <string name="settings_lite_on_universal"> Universal mode is limited to those languages here.</string>
+    <string name="settings_lite_off">Off: runs the full speech model. Turn on for a slower or low-memory device.</string>
+    <string name="settings_identify_voices">Tell voices apart</string>
+    <string name="settings_identify_voices_hint">With one channel, recognise who is speaking by their voice and number them Speaker 1, 2… Downloads a %1$s voice model once; runs on the phone. Off: turns are labelled by language.</string>
+
+    <string name="settings_auto_speak">Read translations aloud</string>
+    <string name="settings_auto_speak_hint">Says each translation once its speaker pauses. The microphone ignores the phone\'s own voice meanwhile, so speak after it finishes. Tap the speaker icon on any turn to hear it again.</string>
+    <string name="settings_local_voices">Use on-device voices</string>
+    <string name="settings_local_voices_hint">Kitten for English and MeloTTS for Mandarin and Cantonese, run on the phone and downloaded the first time they\'re needed. Other languages, and English words Kitten doesn\'t know, use the phone\'s own voice. Every clip is kept, so replaying is instant.</string>
+    <string name="settings_voice_row">%1$s · %2$s</string>
+
+    <string name="settings_layout">Layout</string>
+    <string name="layout_subtitle">Subtitles</string>
+    <string name="layout_face_to_face">Across, top / bottom</string>
+    <string name="layout_face_to_face_sideways">Across, left / right</string>
+    <string name="layout_side_by_side">Side by side</string>
+    <string name="layout_transcript">Transcript</string>
+    <string name="layout_subtitle_hint">English first, the original small underneath.</string>
+    <string name="layout_face_to_face_hint">Lay the phone between you: the far half is upside down, in their language.</string>
+    <string name="layout_face_to_face_sideways_hint">Lay a wide or unfolded screen between you, one at each end: their half is turned round to face them.</string>
+    <string name="layout_side_by_side_hint">One column per language, for a wide or unfolded screen you both look at.</string>
+    <string name="layout_transcript_hint">Original, pronunciation and translation together, for following along yourself.</string>
+
+    <string name="settings_theme">Theme</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_black">Black</string>
+    <string name="theme_oled">Pure black (OLED)</string>
+    <string name="settings_theme_hint">System follows the phone; Black is pure #000000, for OLED screens.</string>
+
+    <string name="settings_cover_screen">Cover screen</string>
+    <string name="settings_cover_title">Show their side on the cover screen</string>
+    <string name="settings_cover_hint">On an unfolded foldable, the outside screen shows the person opposite the conversation in their language, and the inside is yours. Stand the phone half open like a laptop and the flat half holds the controls. This phone: %1$s.</string>
+    <string name="settings_cover_rotation">Turn its picture</string>
+
+    <string name="settings_glasses">Even Realities G1 glasses</string>
+    <string name="settings_glasses_title">Show the conversation on the glasses</string>
+    <string name="settings_glasses_hint_connected">Connected to %1$s%2$s. The glasses show five lines of 40 characters, newest at the bottom; the phone keeps its own screen.</string>
+    <string name="settings_glasses_hint_scanning">Looking for the glasses…</string>
+    <string name="settings_glasses_hint_connecting">Connecting to %1$s…</string>
+    <string name="settings_glasses_hint_not_found">Not found: turn them on, and quit the Even Realities app (it holds the connection).</string>
+    <string name="settings_glasses_hint_disconnected">The glasses disconnected. Turn them on again.</string>
+    <string name="settings_glasses_hint_failed">Couldn\'t reach them: %1$s</string>
+    <string name="settings_glasses_hint_permission">Bluetooth permission is needed to find them.</string>
+    <string name="settings_glasses_hint_default">Five lines of 40 characters: the newest words at the bottom, older ones scrolling off the top.</string>
+    <string name="settings_glasses_battery_suffix"> · %1$d%%</string>
+    <string name="cover_state_unknown">not checked yet</string>
+    <string name="cover_state_unsupported">this phone doesn\'t offer its cover screen to apps</string>
+    <string name="cover_state_unavailable">offered by this phone, but not available right now</string>
+    <string name="cover_state_available">available</string>
+    <string name="cover_state_active">showing their side</string>
+    <string name="settings_glasses_scope_them">Them</string>
+    <string name="settings_glasses_scope_both">Both</string>
+    <string name="settings_glasses_scope_learning">Learning</string>
+    <string name="settings_glasses_scope_them_hint">Only the other person\'s speech, translated into your language.</string>
+    <string name="settings_glasses_scope_both_hint">Everything said, in your language, marked with who said it.</string>
+    <string name="settings_glasses_scope_learning_hint">Everything said, twice: what it means, then it again with the pinyin of every character (晚上好 → 晚wǎn 上shàng 好hǎo). For learning, and for checking the translation caught it.</string>
+
+    <string name="settings_force_animations">Animate even when the phone\'s animations are off</string>
+    <string name="settings_force_animations_hint_on">The phone\'s animations are on, so the stage animates already. Turn this on to show them anyway.</string>
+    <string name="settings_force_animations_hint_off">The phone\'s animations are off right now (often power saving), so the glow, the flickering text while a translation is on its way and the thinking dots are switched off. Turn this on to show them anyway.</string>
+
+    <string name="settings_history_title">Conversation history</string>
+    <string name="settings_retention_title">Keep conversations</string>
+    <string name="retention_off">Off</string>
+    <string name="retention_day">1 day</string>
+    <string name="retention_week">1 week</string>
+    <string name="retention_month">1 month</string>
+    <string name="retention_year">1 year</string>
+    <string name="retention_custom">Custom</string>
+    <string name="settings_retention_days">Days</string>
+    <string name="settings_retention_hint_off">Off: nothing is ever removed.</string>
+    <string name="settings_retention_hint_on">Older conversations are deleted when the app opens, audio included. Starred conversations are kept for good; pinning alone doesn\'t keep one.</string>
+    <string name="settings_clear_screen_hint">Clears what\'s on the screen now; what\'s saved in the history stays.</string>
+    <string name="settings_version">Version %1$s</string>
+
+    <!-- Model folder -->
+    <string name="model_folder_not_set">Not set</string>
+    <string name="model_folder_unreachable">The folder can\'t be reached now. Choose it again.</string>
+    <string name="model_folder_set_hint">Downloads are copied here, and anything put here is unpacked instead of downloaded.</string>
+    <string name="model_folder_optional_hint">Optional: a folder that keeps the models outside the app, so they survive a reinstall.</string>
+    <string name="model_folder_copy_hint">Copy the .tar.bz2 files listed in the folder\'s README into it: the app will unpack them instead of downloading.</string>
+    <string name="model_folder_nothing">Nothing recognised in the folder yet.</string>
+    <string name="model_folder_models">Models: %1$s</string>
+    <string name="model_folder_voices">Voices: %1$s</string>
+    <string name="model_folder_unpacked">%1$s (unpacked)</string>
+    <string name="model_folder_will_unpack">%1$s.tar.bz2 (will be unpacked)</string>
+
+    <!-- History -->
+    <string name="history_title">History</string>
+    <string name="history_empty_title">No conversations yet.</string>
+    <string name="history_empty_hint">Everything you translate is kept here, on this phone.</string>
+    <string name="history_today">Today %1$s</string>
+    <string name="history_yesterday">Yesterday %1$s</string>
+    <string name="cd_star_off">Star this conversation so cleanup keeps it.</string>
+    <string name="cd_star_on">Starred: kept for good. Tap to unstar.</string>
+    <string name="cd_pause">Pause</string>
+    <string name="cd_play_recording">Play the recording</string>
+    <string name="cd_back">Back</string>
+
+    <!-- First run -->
+    <string name="onboarding_question">How will you translate?</string>
+    <string name="onboarding_question_hint">Pick one. You can change it later in settings.</string>
+    <string name="onboarding_start">Start translating</string>
+    <string name="onboarding_note">Speech recognition and translation stay on this phone. The model downloads once; after that it works in airplane mode.</string>
+    <string name="onboarding_paired_subtitle">Two-way. You speak English, they speak Chinese; each of you reads the other.</string>
+    <string name="onboarding_universal_title">Western + 中文 → English</string>
+    <string name="onboarding_universal_subtitle">One-way subtitles. Parakeet for Western languages, SenseVoice for Chinese — all into English.</string>
+    <string name="onboarding_model_line">%1$s · ~%2$d MB%3$s</string>
+
+    <!-- Speech model sheet -->
+    <string name="speech_model_intro">Every model hears speech on the phone itself. Bigger models cover more languages; the first one you use downloads once, then works offline.</string>
+    <string name="model_row_detail">~%1$d MB · %2$s</string>
+
+    <!-- Crash reports -->
+    <string name="crash_title">Universal closed unexpectedly</string>
+    <string name="crash_body">Copy or share this so it can be fixed:\n\n%1$s</string>
+    <string name="crash_share_title">Share crash report</string>
+    <string name="crash_guard_title">Universal closed while %1$s</string>
+    <string name="crash_guard_body">That most likely made the app crash. Turn it off? You can turn it back on in conversation settings.</string>
+    <string name="crash_guard_saved">Crash details were saved — copying them helps get this fixed.</string>
+    <string name="crash_copy_prefix">During: %1$s\n\n%2$s</string>
 </resources>

@@ -1,5 +1,6 @@
 package com.voicepad.app.ui
 
+import android.content.Context
 import android.media.MediaPlayer
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -26,6 +27,8 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,6 +56,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.voicepad.app.R
 import com.voicepad.app.conversation.HistoryTranscript
 import com.voicepad.app.conversation.HistoryTranscript.HistoryTurn
 import com.voicepad.app.data.Note
@@ -86,25 +91,37 @@ fun HistoryScreen(store: NoteStore, onClose: () -> Unit) {
         if (open != null) {
             HistoryDetail(open, store.audioFile(open), onBack = { openId = null })
         } else {
-            HistoryList(conversations, onOpen = { openId = it.id }, onBack = onClose)
+            HistoryList(
+                conversations,
+                onOpen = { openId = it.id },
+                onToggleStar = { note -> store.setStarred(note.id, !note.starred) },
+                onBack = onClose,
+            )
         }
     }
 }
 
 @Composable
-private fun HistoryList(conversations: List<Note>, onOpen: (Note) -> Unit, onBack: () -> Unit) {
+private fun HistoryList(
+    conversations: List<Note>,
+    onOpen: (Note) -> Unit,
+    onToggleStar: (Note) -> Unit,
+    onBack: () -> Unit,
+) {
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
-        HistoryTopBar(onBack = onBack) { Text("History", style = MaterialTheme.typography.titleMedium) }
+        HistoryTopBar(onBack = onBack) {
+            Text(stringResource(R.string.history_title), style = MaterialTheme.typography.titleMedium)
+        }
         if (conversations.isEmpty()) {
             Column(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxSize().padding(horizontal = 32.dp),
             ) {
-                Text("No conversations yet.", style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.history_empty_title), style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Everything you translate is kept here, on this phone.",
+                    stringResource(R.string.history_empty_hint),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -114,7 +131,7 @@ private fun HistoryList(conversations: List<Note>, onOpen: (Note) -> Unit, onBac
         }
         LazyColumn(Modifier.fillMaxSize()) {
             items(conversations, key = { it.id }) { note ->
-                HistoryRow(note, onOpen = { onOpen(note) })
+                HistoryRow(note, onOpen = { onOpen(note) }, onToggleStar = { onToggleStar(note) })
                 HorizontalDivider(
                     thickness = 1.dp,
                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
@@ -126,29 +143,39 @@ private fun HistoryList(conversations: List<Note>, onOpen: (Note) -> Unit, onBac
 
 /** One conversation: when, what was said (English first), and how long it ran. */
 @Composable
-private fun HistoryRow(note: Note, onOpen: () -> Unit) {
+private fun HistoryRow(note: Note, onOpen: () -> Unit, onToggleStar: () -> Unit) {
     val first = remember(note.currentText, note.partialText) {
         HistoryTranscript.pairs(historyText(note)).firstOrNull()
     }
+    val context = LocalContext.current
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onOpen)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(start = 16.dp, end = 4.dp, top = 14.dp, bottom = 14.dp),
     ) {
-        Row(verticalAlignment = Alignment.Top) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                historyDate(note.createdAt),
+                historyDate(context, note.createdAt),
                 style = MaterialTheme.typography.labelMedium,
                 color = muted,
                 modifier = Modifier.weight(1f),
             )
             if (note.durationSeconds >= 1.0) {
                 Text(
-                    historyDuration(note.durationSeconds),
+                    historyDuration(context, note.durationSeconds),
                     style = MaterialTheme.typography.labelSmall,
                     color = muted,
+                )
+            }
+            // Starring is the one promise cleanup respects: starred conversations are kept for good.
+            IconButton(onClick = onToggleStar, modifier = Modifier.size(40.dp)) {
+                Icon(
+                    if (note.starred) Icons.Default.Star else Icons.Default.StarBorder,
+                    contentDescription = stringResource(if (note.starred) R.string.cd_star_on else R.string.cd_star_off),
+                    tint = if (note.starred) MaterialTheme.colorScheme.primary else muted,
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
@@ -158,6 +185,7 @@ private fun HistoryRow(note: Note, onOpen: () -> Unit) {
             style = MaterialTheme.typography.titleMedium,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(end = 12.dp),
         )
         first?.other?.takeIf { it.isNotBlank() }?.let { other ->
             Spacer(Modifier.height(3.dp))
@@ -167,6 +195,7 @@ private fun HistoryRow(note: Note, onOpen: () -> Unit) {
                 color = muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(end = 12.dp),
             )
         }
     }
@@ -176,14 +205,15 @@ private fun HistoryRow(note: Note, onOpen: () -> Unit) {
 @Composable
 private fun HistoryDetail(note: Note, audio: File?, onBack: () -> Unit) {
     val turns = remember(note.currentText, note.partialText) { HistoryTranscript.pairs(historyText(note)) }
+    val context = LocalContext.current
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         HistoryTopBar(onBack = onBack) {
             Column(Modifier.weight(1f)) {
-                Text(historyDate(note.createdAt), style = MaterialTheme.typography.titleMedium)
+                Text(historyDate(context, note.createdAt), style = MaterialTheme.typography.titleMedium)
                 if (note.durationSeconds >= 1.0) {
                     Text(
-                        historyDuration(note.durationSeconds),
+                        historyDuration(context, note.durationSeconds),
                         style = MaterialTheme.typography.labelMedium,
                         color = muted,
                     )
@@ -303,7 +333,7 @@ private fun AudioPlayButton(file: File) {
     }) {
         Icon(
             if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
-            contentDescription = if (playing) "Pause" else "Play the recording",
+            contentDescription = stringResource(if (playing) R.string.cd_pause else R.string.cd_play_recording),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -321,7 +351,7 @@ private fun HistoryTopBar(onBack: () -> Unit, content: @Composable androidx.comp
             .padding(horizontal = 4.dp),
     ) {
         IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -343,9 +373,9 @@ internal fun HistoryRowInSettings(onOpen: () -> Unit) {
         Icon(Icons.Default.History, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
-            Text("Conversation history")
+            Text(stringResource(R.string.settings_history_title))
             Text(
-                "Everything you translate is kept here, on this phone.",
+                stringResource(R.string.history_empty_hint),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -367,19 +397,25 @@ private val TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm"
 private val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault())
 
 /** "Today 14:32", "Yesterday 18:05", or "2 Dec 2026" for anything older. */
-internal fun historyDate(timestamp: Long, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): String {
+internal fun historyDate(
+    context: Context,
+    timestamp: Long,
+    now: Long = System.currentTimeMillis(),
+    zone: ZoneId = ZoneId.systemDefault(),
+): String {
     val at = Instant.ofEpochMilli(timestamp).atZone(zone)
     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
     val time = TIME_FORMAT.format(at)
     return when (at.toLocalDate()) {
-        today -> "Today $time"
-        today.minusDays(1) -> "Yesterday $time"
+        today -> context.getString(R.string.history_today, time)
+        today.minusDays(1) -> context.getString(R.string.history_yesterday, time)
         else -> DATE_FORMAT.format(at)
     }
 }
 
 /** "38 s" below a minute, "4 min" above it (nearest minute). */
-internal fun historyDuration(seconds: Double): String {
+internal fun historyDuration(context: Context, seconds: Double): String {
     val total = seconds.roundToInt().coerceAtLeast(0)
-    return if (total < 60) "$total s" else "${(total + 30) / 60} min"
+    return if (total < 60) context.getString(R.string.seconds_short, total)
+    else context.getString(R.string.minutes_short, (total + 30) / 60)
 }

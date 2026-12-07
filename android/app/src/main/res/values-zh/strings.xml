@@ -1,0 +1,285 @@
+<resources>
+    <!-- The launcher name stays distinct from the zh-en build's own label ("Universal zh-en"). -->
+    <string name="app_name">通用翻译</string>
+    <string name="app_tagline">国际翻译器</string>
+
+    <!-- Shared actions and labels -->
+    <string name="action_ok">好</string>
+    <string name="action_retry">重试</string>
+    <string name="action_try_again">再试一次</string>
+    <string name="action_look_again">再找一次</string>
+    <string name="action_cancel">取消</string>
+    <string name="action_change">更改</string>
+    <string name="action_choose">选择</string>
+    <string name="action_use">使用</string>
+    <string name="action_use_model">使用 %1$s</string>
+    <string name="action_use_model_size">使用 %1$s（%2$d MB）</string>
+    <string name="action_download">下载</string>
+    <string name="action_retry_download">重新下载</string>
+    <string name="action_copy">复制</string>
+    <string name="action_share">分享</string>
+    <string name="action_copy_crash_details">复制崩溃详情</string>
+    <string name="action_write_readme">写入 README</string>
+    <string name="action_forget">忘记</string>
+    <string name="action_clear_screen">清空屏幕</string>
+    <string name="action_look_for_glasses">重新搜索眼镜</string>
+
+    <string name="label_off">关闭</string>
+    <string name="label_on_this_phone">已在本机</string>
+    <string name="label_downloads_once">需下载一次</string>
+    <string name="label_one_download">需下载一次</string>
+    <string name="label_recommended">推荐</string>
+    <string name="label_ready">就绪</string>
+    <string name="label_you_speak">你说</string>
+    <string name="label_they_speak">对方说</string>
+    <string name="subtitle_you">你</string>
+    <string name="subtitle_them">对方</string>
+    <string name="size_mb">%1$d MB</string>
+    <string name="percent">%1$d%%</string>
+    <string name="seconds_short">%1$d 秒</string>
+    <string name="minutes_short">%1$d 分钟</string>
+
+    <!-- Conversation screen -->
+    <string name="toast_speak_on">正在朗读译文</string>
+    <string name="toast_speak_off">已停止朗读</string>
+    <string name="picker_what_was_it">这是什么语言？</string>
+    <string name="their_screen_line">对方的屏幕：%1$s</string>
+    <string name="their_screen_waiting">等待有人说话</string>
+    <string name="their_screen_own_speaking">对方自己的话，边说边显示</string>
+    <string name="their_screen_own">对方自己的话</string>
+    <string name="their_screen_translating">你的话，边说边翻译</string>
+    <string name="their_screen_holding">等待你思考</string>
+    <string name="their_screen_working">你的译文正在生成</string>
+    <string name="their_screen_translation">你的译文</string>
+    <string name="empty_listening">正在聆听</string>
+    <string name="empty_paused">已暂停</string>
+    <string name="empty_speak">请说话——英文会显示在这里。</string>
+    <string name="empty_tap_mic">点按麦克风开始聆听。</string>
+    <string name="suffix_speaking"> · 说话中…</string>
+    <string name="suffix_thinking"> · 思考中…</string>
+    <string name="suffix_translating"> · 翻译中…</string>
+    <string name="transcript_not_translated">（未翻译）</string>
+    <string name="suffix_not_translated">  （未翻译）</string>
+    <string name="universal_languages_to_english">全部 %1$d 种语言 → 英语</string>
+
+    <string name="cd_swap_languages">交换语言</string>
+    <string name="cd_speak_on">正在朗读译文。点按停止。</string>
+    <string name="cd_speak_off">未朗读。点按朗读译文。</string>
+    <string name="cd_glasses_on">在 Even Realities G1 眼镜上显示对话。</string>
+    <string name="cd_glasses_connected">正在 G1 眼镜上显示。点按停止。</string>
+    <string name="cd_glasses_off">G1 眼镜未连接。点按停止在眼镜上显示。</string>
+    <string name="cd_history">历史记录</string>
+    <string name="cd_settings">对话设置</string>
+    <string name="cd_mic_listening">免提聆听中：直接说话即可。点按暂停聆听。</string>
+    <string name="cd_mic_paused">已暂停。点按开始聆听。</string>
+    <string name="cd_smaller">更小</string>
+    <string name="cd_bigger">更大</string>
+    <string name="cd_in_use">使用中</string>
+    <string name="cd_generating_voice">正在生成语音</string>
+    <string name="cd_stop">停止</string>
+    <string name="cd_say_it">朗读</string>
+
+    <string name="notice_speech_downloading">暂时无法翻译——语音模型正在下载</string>
+    <string name="notice_translation_downloading">暂时无法翻译——翻译包正在下载</string>
+    <string name="notice_progress_suffix"> — %1$d%%</string>
+    <string name="notice_download_body">下载一完成就会自动开始翻译。只需下载一次——此后 %1$s 再也不需要 Wi-Fi 或网络。</string>
+    <string name="status_loading_speech_model">正在加载语音模型…</string>
+    <string name="status_speech_model_failed">语音模型出错：%1$s</string>
+    <string name="status_engine_missing">%1$s 听不懂 %2$s。</string>
+    <string name="status_engine_missing_hint"> %1$s 是 %2$s 的下载。</string>
+    <string name="status_translation_unavailable">翻译不可用：%1$s</string>
+    <string name="status_voice_model_downloading">正在下载声纹模型以区分说话人… %1$d%%</string>
+    <string name="status_loading_voice_model">正在加载声纹模型…</string>
+    <string name="status_voice_model_failed">无法区分声音：%1$s</string>
+    <string name="status_channels_identical">麦克风的各声道收到相同的声音，因此改为按声音区分说话人。</string>
+    <string name="status_voice_downloading">正在下载 %1$s 语音… %2$d%%（期间改用手机自带的语音）</string>
+    <string name="status_glasses_scanning">正在搜索 G1 眼镜…</string>
+    <string name="status_glasses_connecting">正在连接 %1$s…</string>
+    <string name="status_glasses_not_found">未找到 G1 眼镜：请打开眼镜，并退出 Even Realities 应用。</string>
+    <string name="status_glasses_disconnected">G1 眼镜已断开。</string>
+    <string name="status_glasses_failed">眼镜：%1$s</string>
+    <string name="status_glasses_permission">眼镜需要蓝牙权限。</string>
+    <string name="status_paused">已暂停——点按麦克风开始聆听。</string>
+
+    <!-- Long press on a message -->
+    <string name="hearing_heard_as">识别为 %1$s</string>
+    <string name="hearing_other_language">其实是另一种语言</string>
+    <string name="hearing_other_language_detail">按你选择的语言重新识别这条消息，并重新翻译。</string>
+    <string name="hearing_pin_pair">让这段对话保持 %1$s 与英语</string>
+    <string name="hearing_pin_pair_detail">此后在两种语言之间双向翻译，而不是一律译成英语。</string>
+
+    <!-- Language picker -->
+    <string name="picker_pair_title">中文 ⇄ English</string>
+    <string name="picker_pair_subtitle">双向。带拼音，中文语音专门优化，两个方向。</string>
+    <string name="picker_all_languages">全部 %1$d 种语言</string>
+    <string name="picker_universal_subtitle">听到的任何语言，译成英语</string>
+
+    <!-- Settings -->
+    <string name="settings_title">对话</string>
+    <string name="settings_section_listening">聆听与语言</string>
+    <string name="settings_section_speech">语音与朗读</string>
+    <string name="settings_section_display">显示</string>
+    <string name="settings_section_storage">存储</string>
+    <string name="settings_section_model_folder">模型文件夹</string>
+    <string name="settings_section_about">关于</string>
+
+    <string name="settings_text_size">文字大小</string>
+    <string name="settings_chinese_tuned">中文为 %1$s 优化：它逐句识别普通话和英语。</string>
+
+    <string name="settings_translation_engine">翻译引擎</string>
+    <string name="engine_auto">自动</string>
+    <string name="engine_bergamot">离线（Bergamot）</string>
+    <string name="engine_mlkit">Google ML Kit</string>
+    <string name="engine_hint_auto">中英互译使用 Google ML Kit，Google 不可用时退回完全离线的 Bergamot 引擎。</string>
+    <string name="engine_hint_mlkit">仅用 Google ML Kit：每种语言对首次使用时下载一个小语言包。</string>
+    <string name="engine_hint_bergamot_available">中英互译可完全离线使用 Bergamot；其他语言仍用 Google ML Kit。</string>
+    <string name="engine_hint_bergamot_unavailable">本机未内置离线中英模型，中文仍使用 Google ML Kit。</string>
+
+    <string name="settings_microphone">麦克风</string>
+    <string name="settings_microphone_automatic">自动选择</string>
+    <string name="settings_microphone_hint">自动选择让手机决定：内置麦克风、耳机，或插入的 USB 麦克风。</string>
+    <string name="settings_microphone_channels">麦克风声道</string>
+    <string name="settings_channels_hint">1：单个麦克风，靠声音区分说话人。2 或更多：每人一个麦克风——例如立体声模式的双发射器无线套装、多声道 USB 声卡，或把手机放在两人之间用手机自身的上下麦克风。每个声道是一位说话人，漏进其他麦克风的语音会被忽略。录音来源：%1$s</string>
+    <string name="settings_recording_from_device">%1$s。</string>
+    <string name="settings_recording_from_phone">手机自动选择。</string>
+
+    <string name="settings_thinking_pause">思考停顿</string>
+    <string name="settings_thinking_pause_hint">当有人话说到一半停下时，这一轮会保持这么久的开放时间（麦克风外的圆环逐渐消退），让他想起词来；说完或时间到就翻译。已说完的句子会立即翻译。</string>
+
+    <string name="settings_background_listening">应用在后台或锁屏时仍会继续聆听：状态栏会保留一条"对话"通知，带暂停和退出。退出对话模式即停止。</string>
+    <string name="settings_open_on_unfold">展开手机时打开</string>
+    <string name="settings_open_on_unfold_hint">在折叠屏上，展开手机会重新开始聆听；折叠则暂停。</string>
+
+    <string name="settings_speech_model">语音模型</string>
+    <string name="settings_model_size">~%1$d MB · %2$s</string>
+    <string name="settings_lite_universal_hint">轻量模式运行 SenseVoice：普通话、粤语、英语、日语和韩语。其他语言需要完整模型。</string>
+    <string name="settings_model_multilingual">它能听懂各地的语言，不只是这一对。</string>
+    <string name="settings_model_limited">它只能听懂 %1$s；%2$s（%3$s）能听懂任何语言。</string>
+    <string name="settings_model_understands_both">它能听懂这两种语言。</string>
+    <string name="settings_model_cannot_hear">它听不懂 %1$s；%2$s（%3$s）可以。</string>
+    <string name="settings_lite_title">轻量模式——本机硬件</string>
+    <string name="settings_lite_on">开：运行 SenseVoice——普通话、粤语、英语、日语和韩语。</string>
+    <string name="settings_lite_on_universal"> 通用模式在此设备上限于这些语言。</string>
+    <string name="settings_lite_off">关：运行完整语音模型。较慢或内存小的设备请打开。</string>
+    <string name="settings_identify_voices">区分说话人声音</string>
+    <string name="settings_identify_voices_hint">单声道时，按声音识别说话人并编号为说话人 1、2…。首次需下载 %1$s 的声纹模型；在本机运行。关闭：按语言标注每一轮。</string>
+
+    <string name="settings_auto_speak">朗读译文</string>
+    <string name="settings_auto_speak_hint">说话人一停顿就朗读该句译文。期间麦克风会忽略手机自身的声音，所以请等它读完再说话。点按任一轮的喇叭图标可以重听。</string>
+    <string name="settings_local_voices">使用本机语音</string>
+    <string name="settings_local_voices_hint">英语用 Kitten，普通话和粤语用 MeloTTS，均在本机运行，首次需要时下载。其他语言以及 Kitten 不认识的英文单词使用手机自带语音。每段音频都会保留，重播即时。</string>
+    <string name="settings_voice_row">%1$s · %2$s</string>
+
+    <string name="settings_layout">布局</string>
+    <string name="layout_subtitle">字幕</string>
+    <string name="layout_face_to_face">对面，上下</string>
+    <string name="layout_face_to_face_sideways">对面，左右</string>
+    <string name="layout_side_by_side">并排</string>
+    <string name="layout_transcript">逐句对照</string>
+    <string name="layout_subtitle_hint">英文在上，原文小字在下。</string>
+    <string name="layout_face_to_face_hint">把手机放在两人之间：远端一半倒过来，显示对方的语言。</string>
+    <string name="layout_face_to_face_sideways_hint">把宽屏或展开的屏幕放在两人之间，各占一端：对方那一半转向对方。</string>
+    <string name="layout_side_by_side_hint">每种语言一栏，适合两人共看的宽屏或展开屏幕。</string>
+    <string name="layout_transcript_hint">原文、读音和译文并列，方便自己跟读。</string>
+
+    <string name="settings_theme">主题</string>
+    <string name="theme_system">跟随系统</string>
+    <string name="theme_light">浅色</string>
+    <string name="theme_dark">深色</string>
+    <string name="theme_black">纯黑</string>
+    <string name="theme_oled">纯黑（OLED）</string>
+    <string name="settings_theme_hint">跟随系统会随手机切换；纯黑为 #000000，适合 OLED 屏幕。</string>
+
+    <string name="settings_cover_screen">外屏</string>
+    <string name="settings_cover_title">在外屏上显示对方一侧</string>
+    <string name="settings_cover_hint">在展开的折叠屏上，外屏用对方的语言把对话显示给对面的人看，内屏留给你。把手机像笔记本一样半开着立起来，平放的那一半放控件。这台手机：%1$s。</string>
+    <string name="settings_cover_rotation">旋转画面</string>
+
+    <string name="settings_glasses">Even Realities G1 眼镜</string>
+    <string name="settings_glasses_title">在眼镜上显示对话</string>
+    <string name="settings_glasses_hint_connected">已连接到 %1$s%2$s。眼镜显示五行、每行 40 个字符，最新的在下方；手机保留自己的屏幕。</string>
+    <string name="settings_glasses_hint_scanning">正在搜索眼镜…</string>
+    <string name="settings_glasses_hint_connecting">正在连接 %1$s…</string>
+    <string name="settings_glasses_hint_not_found">未找到：请打开眼镜，并退出 Even Realities 应用（它会占用连接）。</string>
+    <string name="settings_glasses_hint_disconnected">眼镜已断开。请重新打开。</string>
+    <string name="settings_glasses_hint_failed">无法连接：%1$s</string>
+    <string name="settings_glasses_hint_permission">需要蓝牙权限才能找到眼镜。</string>
+    <string name="settings_glasses_hint_default">五行、每行 40 个字符：最新的词在下方，较早的从顶部滚出。</string>
+    <string name="settings_glasses_battery_suffix"> · 电量 %1$d%%</string>
+    <string name="cover_state_unknown">尚未检测</string>
+    <string name="cover_state_unsupported">这台手机不向应用提供外屏</string>
+    <string name="cover_state_unavailable">这台手机提供外屏，但目前不可用</string>
+    <string name="cover_state_available">可用</string>
+    <string name="cover_state_active">正在显示对方一侧</string>
+    <string name="settings_glasses_scope_them">对方</string>
+    <string name="settings_glasses_scope_both">双方</string>
+    <string name="settings_glasses_scope_learning">学习</string>
+    <string name="settings_glasses_scope_them_hint">只显示对方的话，译成你的语言。</string>
+    <string name="settings_glasses_scope_both_hint">所有说的话，用你的语言显示，并标出是谁说的。</string>
+    <string name="settings_glasses_scope_learning_hint">所有说的话显示两遍：先看意思，再看带每个字拼音的原文（晚上好 → 晚wǎn 上shàng 好hǎo）。适合学习，也方便核对翻译是否准确。</string>
+
+    <string name="settings_force_animations">手机动画关闭时也播放动画</string>
+    <string name="settings_force_animations_hint_on">手机的动画已开启，舞台本来就会动。打开此项也一样显示。</string>
+    <string name="settings_force_animations_hint_off">手机动画现在是关闭的（通常是省电模式），所以光晕、翻译过程中的闪烁文字和思考小点都被关掉了。打开此项仍然显示。</string>
+
+    <string name="settings_history_title">对话历史</string>
+    <string name="settings_retention_title">保留对话</string>
+    <string name="retention_off">关闭</string>
+    <string name="retention_day">1 天</string>
+    <string name="retention_week">1 周</string>
+    <string name="retention_month">1 个月</string>
+    <string name="retention_year">1 年</string>
+    <string name="retention_custom">自定义</string>
+    <string name="settings_retention_days">天数</string>
+    <string name="settings_retention_hint_off">关闭：永不删除。</string>
+    <string name="settings_retention_hint_on">打开应用时会删除较旧的对话，包括音频。星标对话永久保留；仅置顶不算保留。</string>
+    <string name="settings_clear_screen_hint">只清空当前屏幕上的内容；历史记录中保存的仍会保留。</string>
+    <string name="settings_version">版本 %1$s</string>
+
+    <!-- Model folder -->
+    <string name="model_folder_not_set">未设置</string>
+    <string name="model_folder_unreachable">现在无法访问该文件夹。请重新选择。</string>
+    <string name="model_folder_set_hint">下载的模型会复制到这里，放进去的内容会直接解包，不再下载。</string>
+    <string name="model_folder_optional_hint">可选：把模型放在应用外的文件夹，重装后依然保留。</string>
+    <string name="model_folder_copy_hint">把文件夹 README 中列出的 .tar.bz2 文件复制进去：应用会直接解包，不再下载。</string>
+    <string name="model_folder_nothing">文件夹里还没有可识别的文件。</string>
+    <string name="model_folder_models">模型：%1$s</string>
+    <string name="model_folder_voices">语音：%1$s</string>
+    <string name="model_folder_unpacked">%1$s（已解包）</string>
+    <string name="model_folder_will_unpack">%1$s.tar.bz2（将解包）</string>
+
+    <!-- History -->
+    <string name="history_title">历史记录</string>
+    <string name="history_empty_title">还没有对话。</string>
+    <string name="history_empty_hint">你翻译的一切都保存在这台手机上。</string>
+    <string name="history_today">今天 %1$s</string>
+    <string name="history_yesterday">昨天 %1$s</string>
+    <string name="cd_star_off">星标这段对话，清理时会保留。</string>
+    <string name="cd_star_on">已加星标：永久保留。点按取消星标。</string>
+    <string name="cd_pause">暂停</string>
+    <string name="cd_play_recording">播放录音</string>
+    <string name="cd_back">返回</string>
+
+    <!-- First run -->
+    <string name="onboarding_question">你要怎么翻译？</string>
+    <string name="onboarding_question_hint">选一个。之后可以在设置中更改。</string>
+    <string name="onboarding_start">开始翻译</string>
+    <string name="onboarding_note">语音识别和翻译都在本机完成。模型只需下载一次，之后飞行模式下也能用。</string>
+    <string name="onboarding_paired_subtitle">双向。你说英语，对方说中文；各自读到对方的语言。</string>
+    <string name="onboarding_universal_title">西方语言 + 中文 → 英语</string>
+    <string name="onboarding_universal_subtitle">单向字幕。西方语言用 Parakeet，中文用 SenseVoice——全部译成英语。</string>
+    <string name="onboarding_model_line">%1$s · ~%2$d MB%3$s</string>
+
+    <!-- Speech model sheet -->
+    <string name="speech_model_intro">所有模型都在本机识别语音。模型越大覆盖的语言越多；第一次使用时下载一次，之后离线可用。</string>
+    <string name="model_row_detail">~%1$d MB · %2$s</string>
+
+    <!-- Crash reports -->
+    <string name="crash_title">Universal 意外退出</string>
+    <string name="crash_body">复制或分享以下内容，以便修复：\n\n%1$s</string>
+    <string name="crash_share_title">分享崩溃报告</string>
+    <string name="crash_guard_title">Universal 在%1$s时意外退出</string>
+    <string name="crash_guard_body">这很可能导致了应用崩溃。要关闭它吗？你可以在对话设置中重新打开。</string>
+    <string name="crash_guard_saved">崩溃详情已保存——复制出来有助于修复问题。</string>
+    <string name="crash_copy_prefix">在%1$s时：\n\n%2$s</string>
+</resources>

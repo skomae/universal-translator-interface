@@ -27,8 +27,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.voicepad.app.R
 import com.voicepad.app.transcription.EngineChoice
 
 /**
@@ -58,10 +60,8 @@ fun SpeechModelSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp),
         ) {
-            Text("Speech model", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "Every model hears speech on the phone itself. Bigger models cover more languages; " +
-                    "the first one you use downloads once, then works offline.",
+            Text(stringResource(R.string.settings_speech_model), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.speech_model_intro),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
@@ -109,7 +109,7 @@ private fun ModelRow(
             if (selected) {
                 Icon(
                     Icons.Default.Check,
-                    contentDescription = "In use",
+                    contentDescription = stringResource(R.string.cd_in_use),
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp),
                 )
@@ -118,17 +118,21 @@ private fun ModelRow(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (recommended) {
                 Text(
-                    "Recommended",
+                    stringResource(R.string.label_recommended),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
             if (installed) {
-                Text("On this phone", style = MaterialTheme.typography.labelSmall, color = muted)
+                Text(
+                    stringResource(R.string.label_on_this_phone),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = muted,
+                )
             }
         }
         Text(
-            "~${engine.sizeMb} MB · ${engine.languages}",
+            stringResource(R.string.model_row_detail, engine.sizeMb, engine.languages),
             style = MaterialTheme.typography.bodySmall,
             color = muted,
         )

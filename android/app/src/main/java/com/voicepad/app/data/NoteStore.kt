@@ -69,6 +69,36 @@ class NoteStore(baseDir: File) {
         it.copy(pinned = pinned, pinnedAt = if (pinned) System.currentTimeMillis() else null)
     }
 
+    /** Stars a note: starred notes are the one thing [cleanupExpired] keeps. */
+    fun setStarred(id: String, starred: Boolean) = update(id) {
+        it.copy(starred = starred, starredAt = if (starred) System.currentTimeMillis() else null)
+    }
+
+    /**
+     * Deletes every note older than [retentionDays] days, audio included.
+     *
+     * Only starred notes are spared: pinning is about ordering and archiving is
+     * about the list, neither is a promise to keep. A note that is still being
+     * recorded or transcribed is never deleted under it, whatever its age.
+     * A null (or non-positive) [retentionDays] means keep everything: this is
+     * the default, so upgrading the app never loses a note.
+     *
+     * @return how many notes were deleted.
+     */
+    fun cleanupExpired(retentionDays: Long?, now: Long = System.currentTimeMillis()): Int {
+        if (retentionDays == null || retentionDays <= 0L) return 0
+        val cutoff = now - retentionDays * MILLIS_PER_DAY
+        val expired = _notes.value.filter {
+            it.createdAt < cutoff &&
+                !it.starred &&
+                it.status != TranscriptionStatus.RECORDING &&
+                it.status != TranscriptionStatus.IN_PROGRESS
+        }
+        if (expired.isEmpty()) return 0
+        deleteMany(expired.map { it.id })
+        return expired.size
+    }
+
     /** Deletes several notes and their audio in one save. */
     fun deleteMany(ids: Collection<String>) {
         val set = ids.toSet()
@@ -164,6 +194,7 @@ class NoteStore(baseDir: File) {
 
     companion object {
         const val MIN_SECONDS = 1.0
+        const val MILLIS_PER_DAY = 24L * 60L * 60L * 1000L
     }
 }
 

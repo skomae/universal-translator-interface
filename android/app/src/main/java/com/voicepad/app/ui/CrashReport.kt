@@ -20,11 +20,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voicepad.app.CrashGuard
 import com.voicepad.app.CrashLog
+import com.voicepad.app.R
 
 /** After an unexpected close: what happened, ready to copy or share into a bug report. */
 @Composable
@@ -38,11 +40,11 @@ fun CrashReportDialog() {
     }
     AlertDialog(
         onDismissRequest = ::dismiss,
-        title = { Text("Universal closed unexpectedly") },
+        title = { Text(stringResource(R.string.crash_title)) },
         text = {
             SelectionContainer {
                 Text(
-                    "Copy or share this so it can be fixed:\n\n$text",
+                    stringResource(R.string.crash_body, text),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
                     lineHeight = 14.sp,
@@ -55,14 +57,14 @@ fun CrashReportDialog() {
             TextButton(onClick = {
                 copyToClipboard(context, text)
                 dismiss()
-            }) { Text("Copy") }
+            }) { Text(stringResource(R.string.action_copy)) }
         },
         dismissButton = {
             TextButton(onClick = {
                 val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-                context.startActivity(Intent.createChooser(share, "Share crash report"))
+                context.startActivity(Intent.createChooser(share, context.getString(R.string.crash_share_title)))
                 dismiss()
-            }) { Text("Share") }
+            }) { Text(stringResource(R.string.action_share)) }
         },
     )
 }
@@ -77,21 +79,20 @@ fun CrashGuardDialog(risky: CrashGuard.Risky, onAnswer: (turnOff: Boolean) -> Un
     val report = remember { CrashLog.pending(context) }
     AlertDialog(
         onDismissRequest = {}, // needs an answer: the feature waits for it
-        title = { Text("Universal closed while ${risky.doing}") },
+        title = { Text(stringResource(R.string.crash_guard_title, risky.doing)) },
         text = {
             Column {
-                Text(
-                    "That most likely made the app crash. Turn it off? You can turn it back on in " +
-                        "conversation settings.",
-                )
+                Text(stringResource(R.string.crash_guard_body))
                 if (report != null) {
                     Text(
-                        "Crash details were saved — copying them helps get this fixed.",
+                        stringResource(R.string.crash_guard_saved),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 8.dp),
                     )
-                    TextButton(onClick = { copyToClipboard(context, "During: ${risky.doing}\n\n$report") }) { Text("Copy crash details") }
+                    TextButton(
+                        onClick = { copyToClipboard(context, context.getString(R.string.crash_copy_prefix, risky.doing, report)) },
+                    ) { Text(stringResource(R.string.action_copy_crash_details)) }
                 }
             }
         },

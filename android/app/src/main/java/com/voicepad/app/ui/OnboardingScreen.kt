@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.annotation.StringRes
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -60,7 +61,7 @@ fun OnboardingScreen(
                 .padding(top = 24.dp, bottom = 24.dp),
         ) {
             Text(
-                "Universal",
+                stringResource(R.string.app_name),
                 style = MaterialTheme.typography.displaySmall.copy(fontSize = 40.sp, fontWeight = FontWeight.SemiBold),
             )
             Text(
@@ -71,10 +72,10 @@ fun OnboardingScreen(
                 modifier = Modifier.padding(top = 2.dp),
             )
             Spacer(Modifier.height(18.dp))
-            Text("How will you translate?", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.onboarding_question), style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(4.dp))
             Text(
-                "Pick one. You can change it later in settings.",
+                stringResource(R.string.onboarding_question_hint),
                 style = MaterialTheme.typography.bodyMedium,
                 color = muted,
             )
@@ -95,13 +96,12 @@ fun OnboardingScreen(
                 onClick = { onStart(choice.theirLanguage, choice.engine, choice.mode) },
                 modifier = Modifier.fillMaxWidth().height(52.dp),
             ) {
-                Text("Start translating", style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.onboarding_start), style = MaterialTheme.typography.titleMedium)
             }
 
             Spacer(Modifier.height(14.dp))
             Text(
-                "Speech recognition and translation stay on this phone. " +
-                    "The model downloads once; after that it works in airplane mode.",
+                stringResource(R.string.onboarding_note),
                 fontSize = 13.sp,
                 lineHeight = 17.sp,
                 color = muted.copy(alpha = 0.8f),
@@ -115,22 +115,22 @@ private enum class SetupChoice(
     val mode: ConversationMode,
     val theirLanguage: String,
     val engine: EngineChoice,
-    val title: String,
-    val subtitle: String,
+    @StringRes val title: Int,
+    @StringRes val subtitle: Int,
 ) {
     PAIRED(
         mode = ConversationMode.PAIRED,
         theirLanguage = "zh",
         engine = EngineChoice.AUTO_ASIAN,
-        title = "中文 ⇄ English",
-        subtitle = "Two-way. You speak English, they speak Chinese; each of you reads the other.",
+        title = R.string.picker_pair_title,
+        subtitle = R.string.onboarding_paired_subtitle,
     ),
     UNIVERSAL(
         mode = ConversationMode.UNIVERSAL,
         theirLanguage = "zh",
         engine = EngineChoice.AUTO_ASIAN,
-        title = "Western + 中文 → English",
-        subtitle = "One-way subtitles. Parakeet for Western languages, SenseVoice for Chinese — all into English.",
+        title = R.string.onboarding_universal_title,
+        subtitle = R.string.onboarding_universal_subtitle,
     ),
 }
 
@@ -157,19 +157,24 @@ private fun SetupCard(
             RadioButton(selected = selected, onClick = onSelect, modifier = Modifier.padding(top = 2.dp))
             Column(Modifier.weight(1f).padding(start = 6.dp)) {
                 Text(
-                    option.title,
+                    stringResource(option.title),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 )
                 Text(
-                    option.subtitle,
+                    stringResource(option.subtitle),
                     style = MaterialTheme.typography.bodyMedium,
                     color = muted,
                     modifier = Modifier.padding(top = 4.dp),
                 )
                 Text(
-                    "${option.engine.shortName} · ~${option.engine.sizeMb} MB" +
-                        if (installed) " · on this phone" else " · one download",
+                    stringResource(
+                        R.string.onboarding_model_line,
+                        option.engine.shortName,
+                        option.engine.sizeMb,
+                        stringResource(if (installed) R.string.label_on_this_phone else R.string.label_one_download)
+                            .let { " · $it" },
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = muted.copy(alpha = 0.8f),
                     modifier = Modifier.padding(top = 8.dp),

@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.voicepad.app.R
 import com.voicepad.app.conversation.ConversationController
 import com.voicepad.app.conversation.ConversationMode
 import com.voicepad.app.conversation.Glyphs
@@ -178,9 +180,9 @@ private fun Hero(turn: Turn, phase: Phase, language: String, textSize: Int, colo
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     ConversationController.speakerLabel(turn, mode) + when (phase) {
-                        Phase.SPEAKING -> " · speaking…"
-                        Phase.HOLDING -> " · thinking…"
-                        Phase.WORKING -> " · translating…"
+                        Phase.SPEAKING -> stringResource(R.string.suffix_speaking)
+                        Phase.HOLDING -> stringResource(R.string.suffix_thinking)
+                        Phase.WORKING -> stringResource(R.string.suffix_translating)
                         else -> ""
                     },
                     style = MaterialTheme.typography.labelLarge,
@@ -203,7 +205,7 @@ private fun Hero(turn: Turn, phase: Phase, language: String, textSize: Int, colo
             }
             if (!original) {
                 Text(
-                    turn.text + (if (turn.translationFailed) "  (not translated)" else ""),
+                    turn.text + (if (turn.translationFailed) stringResource(R.string.suffix_not_translated) else ""),
                     fontSize = (textSize * 0.42f).coerceAtLeast(13f).sp,
                     lineHeight = (textSize * 0.55f).coerceAtLeast(16f).sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

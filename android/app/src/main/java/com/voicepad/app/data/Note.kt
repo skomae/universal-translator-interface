@@ -97,6 +97,12 @@ data class Note(
     val pinned: Boolean = false,
     /** When it was pinned; pinned notes are listed most recently pinned first. */
     val pinnedAt: Long? = null,
+    /**
+     * Kept for good: the one thing the retention cleanup never removes. Pinning
+     * only orders the list; starring is the promise to keep.
+     */
+    val starred: Boolean = false,
+    val starredAt: Long? = null,
     val translation: NoteTranslation? = null,
     /** Recorded in background-voices mode: its audio is normalised before transcription. */
     val backgroundVoices: Boolean = false,
