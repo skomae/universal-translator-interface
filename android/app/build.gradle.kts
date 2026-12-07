@@ -48,26 +48,37 @@ val downloadSileroVad by tasks.registering {
     }
 }
 
-// The universal Whisper model bundled into the release APK so a fresh install
+// The on-device speech models bundled into the release APK so a fresh install
 // in a network-restricted place (China, a de-Googled phone) transcribes with no
-// download at all. 563 MB, so it is only fetched when -PbundleModel=true is
-// passed (CI does); local debug builds stay small and quick, and install()
-// falls back to the download URL when the asset is absent.
+// download at all. Whisper turbo covers universal (all-languages) mode;
+// SenseVoice + Parakeet cover the Chinese/East-Asian pair a zh<->en user
+// actually runs. Only fetched when -PbundleModel=true is passed (CI does);
+// local debug builds stay small and quick, and install() falls back to the
+// download URL when the asset is absent.
 val bundleAsrModel = (findProperty("bundleModel") as String?)?.toBoolean() ?: false
-val bundledAsrArchive = "sherpa-onnx-whisper-turbo.tar.bz2"
-val bundledAsrModel = layout.projectDirectory.file("src/main/assets/models/$bundledAsrArchive")
+val bundledAsrArchives = listOf(
+    "sherpa-onnx-whisper-turbo.tar.bz2",
+    "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2",
+    "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+)
 val downloadBundledAsrModel by tasks.registering {
-    description = "Fetches the universal ASR model into assets for offline first run."
-    val target = bundledAsrModel.asFile
-    outputs.file(target)
-    onlyIf { bundleAsrModel && !target.exists() }
+    description = "Fetches the bundled ASR models into assets for offline first run."
+    val targets = bundledAsrArchives.map {
+        layout.projectDirectory.file("src/main/assets/models/$it").asFile
+    }
+    outputs.files(targets)
+    onlyIf { bundleAsrModel && targets.any { !it.exists() } }
     doLast {
-        target.parentFile.mkdirs()
-        val url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$bundledAsrArchive"
-        logger.lifecycle("Downloading $url")
-        val tmp = File(target.path + ".part")
-        URI(url).toURL().openStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
-        tmp.renameTo(target)
+        for (archive in bundledAsrArchives) {
+            val target = File(layout.projectDirectory.asFile, "src/main/assets/models/$archive")
+            if (target.exists()) continue
+            target.parentFile.mkdirs()
+            val url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$archive"
+            logger.lifecycle("Downloading $url")
+            val tmp = File(target.path + ".part")
+            URI(url).toURL().openStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
+            tmp.renameTo(target)
+        }
     }
 }
 
