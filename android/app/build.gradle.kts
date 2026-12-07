@@ -279,6 +279,15 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
+        // The zh<->en release, installed beside the full app: same code, its own
+        // application id (com.universaltranslator.app.zhen) and its own label so
+        // both sit on the same phone. Built with -PbundleModel=true (and WITHOUT
+        // -PbundleUniversal=true) so it bundles only the zh<->en pair.
+        create("zhen") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".zhen"
+            resValue("string", "app_name", "Universal zh-en")
+        }
     }
 
     compileOptions {
