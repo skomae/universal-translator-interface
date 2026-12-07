@@ -2,10 +2,7 @@ package com.voicepad.app.transcription
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
-import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import java.io.File
 import java.io.FilterInputStream
 import java.io.InputStream
@@ -23,7 +20,7 @@ class ModelManager(private val context: Context) {
 
     fun isInstalled(choice: EngineChoice) = choice.components.all { isInstalled(it.archive) }
 
-    fun isInstalled(archive: String) = File(directory(archive), ".complete").exists()
+    fun isInstalled(archive: String) = File(directory(archive), MARKER).exists()
 
     /** Deletes [choice]'s model folders (e.g. after they failed to load) so they download fresh. */
     fun discard(choice: EngineChoice) = choice.components.forEach { discard(it.archive) }
@@ -43,9 +40,12 @@ class ModelManager(private val context: Context) {
         install(choice.archive, choice.downloadUrl, ::wanted, progress)
 
     /**
-     * Streams the .tar.bz2 at [url] straight into the folder for [archive],
-     * keeping only the files [keep] accepts (by name; folders inside the
-     * archive are flattened). [progress] reports 0..1.
+     * Installs the model for [archive], in the order that avoids the network:
+     * an unpacked copy in the user's model folder, a raw `.tar.bz2` dropped in
+     * that folder, the copy bundled in the APK, then the `.tar.bz2` at [url].
+     *
+     * Only the files [keep] accepts (by path below the archive's top folder)
+     * are kept. [progress] reports 0..1.
      */
     suspend fun install(
         archive: String,
@@ -57,7 +57,13 @@ class ModelManager(private val context: Context) {
         val target = directory(archive)
         val folder = ModelFolder.get(context)
         // A copy kept in the user's model folder (e.g. from before a reinstall) beats downloading.
-        if (folder.restore("models/$archive", target)) {
+        if (folder.restore(ModelArchivePaths.directory(ModelArchivePaths.MODELS, archive), target)) {
+            progress(1.0)
+            return@withContext
+        }
+        // One .tar.bz2 copied into that folder by hand: the way in when the
+        // download site can't be reached. Unpacked exactly as a download is.
+        if (installFromFolderArchive(archive, target, keep, folder, progress)) {
             progress(1.0)
             return@withContext
         }
@@ -74,21 +80,11 @@ class ModelManager(private val context: Context) {
                 if (total > 0) progress((read.toDouble() / total).coerceAtMost(0.999))
             }
             try {
-                TarArchiveInputStream(BZip2CompressorInputStream(counting)).use { tar ->
-                    while (true) {
-                        ensureActive()
-                        val entry = tar.nextEntry ?: break
-                        if (entry.isDirectory) continue
-                        val name = entry.name.substringAfterLast('/')
-                        if (!keep(name)) continue
-                        File(target, name).outputStream().use { tar.copyTo(it, 1 shl 16) }
-                    }
-                }
+                counting.use { TarBz2.unpack(it, target, keep) }
             } finally {
                 assetFd.close()
             }
-            File(target, ".complete").writeText(archive)
-            folder.saveLater("models/$archive", target)
+            finish(archive, target, folder)
             progress(1.0)
             return@withContext
         }
@@ -103,26 +99,61 @@ class ModelManager(private val context: Context) {
             val counting = CountingInputStream(connection.inputStream.buffered(1 shl 16)) { read ->
                 if (total > 0) progress((read.toDouble() / total).coerceAtMost(0.999))
             }
-            TarArchiveInputStream(BZip2CompressorInputStream(counting)).use { tar ->
-                while (true) {
-                    ensureActive()
-                    val entry = tar.nextEntry ?: break
-                    if (entry.isDirectory) continue
-                    val name = entry.name.substringAfterLast('/')
-                    if (!keep(name)) continue
-                    File(target, name).outputStream().use { tar.copyTo(it, 1 shl 16) }
-                }
-            }
+            TarBz2.unpack(counting, target, keep)
         } finally {
             connection.disconnect()
         }
-        File(target, ".complete").writeText(archive)
-        folder.saveLater("models/$archive", target)
+        finish(archive, target, folder)
         progress(1.0)
     }
 
-    private fun wanted(name: String): Boolean =
-        name.endsWith("tokens.txt") || name.endsWith(".int8.onnx")
+    /**
+     * Unpacks `models/<archive>.tar.bz2` from the user's folder into [target],
+     * then mirrors the result back as the unpacked directory, so the next
+     * install takes the fast path above.
+     *
+     * False when the folder holds no such file, or it can't be unpacked: the
+     * caller moves on to the bundled copy or the download.
+     */
+    private suspend fun installFromFolderArchive(
+        archive: String,
+        target: File,
+        keep: (String) -> Boolean,
+        folder: ModelFolder,
+        progress: (Double) -> Unit,
+    ): Boolean {
+        val raw = File(context.cacheDir, "$archive.tar.bz2")
+        raw.delete()
+        // A single file: the folder copies it by its path, no listing needed.
+        if (!folder.restore(ModelArchivePaths.rawArchive(ModelArchivePaths.MODELS, archive), raw, writeMarker = false)) return false
+        return try {
+            target.deleteRecursively()
+            target.mkdirs()
+            val total = raw.length()
+            val counting = CountingInputStream(raw.inputStream().buffered(1 shl 16)) { read ->
+                if (total > 0) progress((read.toDouble() / total).coerceAtMost(0.999))
+            }
+            counting.use { TarBz2.unpack(it, target, keep) }
+            check(target.listFiles()?.isNotEmpty() == true) { "The archive held no model files." }
+            finish(archive, target, folder)
+            true
+        } catch (e: Throwable) {
+            // Damaged, or not one of ours: leave nothing half-installed and download instead.
+            target.deleteRecursively()
+            false
+        } finally {
+            raw.delete()
+        }
+    }
+
+    /** Writes the marker last, then copies the model into the user's folder for next time. */
+    private fun finish(archive: String, target: File, folder: ModelFolder) {
+        File(target, MARKER).writeText(archive)
+        folder.saveLater(ModelArchivePaths.directory(ModelArchivePaths.MODELS, archive), target)
+    }
+
+    private fun wanted(path: String): Boolean =
+        path.endsWith("tokens.txt") || path.endsWith(".int8.onnx")
 
     private class CountingInputStream(
         input: InputStream,
@@ -143,5 +174,10 @@ class ModelManager(private val context: Context) {
                 onRead(count)
             }
         }
+    }
+
+    private companion object {
+        /** Marks a model directory as whole; written last. */
+        const val MARKER = ".complete"
     }
 }

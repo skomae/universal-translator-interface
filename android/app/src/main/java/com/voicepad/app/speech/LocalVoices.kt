@@ -2,18 +2,16 @@ package com.voicepad.app.speech
 
 import android.content.Context
 import com.k2fsa.sherpa.onnx.GeneratedAudio
-import com.voicepad.app.transcription.ModelFolder
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsKittenModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
+import com.voicepad.app.transcription.ModelArchivePaths
+import com.voicepad.app.transcription.ModelFolder
+import com.voicepad.app.transcription.TarBz2
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
-import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import java.io.File
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -76,7 +74,13 @@ class LocalVoiceFiles(private val context: Context) {
         if (isInstalled(voice)) return@withContext
         val target = directory(voice)
         val folder = ModelFolder.get(context)
-        if (folder.restore("voices/${voice.archive}", target)) {
+        if (folder.restore(ModelArchivePaths.directory(ModelArchivePaths.VOICES, voice.archive), target)) {
+            progress(1.0)
+            return@withContext
+        }
+        // A .tar.bz2 copied into that folder by hand: the way in when the
+        // download site can't be reached. Unpacked exactly as a download is.
+        if (installFromFolderArchive(voice, target, folder)) {
             progress(1.0)
             return@withContext
         }
@@ -93,7 +97,7 @@ class LocalVoiceFiles(private val context: Context) {
         target.mkdirs()
         val extra = if (voice == LocalVoice.KITTEN_EN) 0.15 else 0.0
         download(voice.downloadUrl, { p -> progress(p * (1 - extra)) }) { input ->
-            unpackTarBz2(voice, target, input)
+            unpack(voice, target, input)
         }
         if (voice == LocalVoice.KITTEN_EN) {
             download(LocalVoice.ENGLISH_LEXICON_URL, { p -> progress(1 - extra + p * extra) }) { input ->
@@ -102,6 +106,43 @@ class LocalVoiceFiles(private val context: Context) {
         }
         finishInstall(voice, target, folder)
         progress(1.0)
+    }
+
+    /**
+     * Unpacks `voices/<archive>.tar.bz2` from the user's folder into [target],
+     * then mirrors the result back as the unpacked directory, so the next
+     * install takes the fast path above.
+     *
+     * False when the folder holds no such file, or it can't be unpacked: the
+     * caller moves on to the bundled copy or the download.
+     */
+    private suspend fun installFromFolderArchive(voice: LocalVoice, target: File, folder: ModelFolder): Boolean {
+        val raw = File(context.cacheDir, "${voice.archive}.tar.bz2")
+        raw.delete()
+        // A single file: the folder copies it by its path, no listing needed.
+        if (!folder.restore(ModelArchivePaths.rawArchive(ModelArchivePaths.VOICES, voice.archive), raw, writeMarker = false)) return false
+        return try {
+            target.deleteRecursively()
+            target.mkdirs()
+            raw.inputStream().buffered(1 shl 16).use { unpack(voice, target, it) }
+            // Kitten's dictionary is a second download, and a voice without it
+            // can't speak: fetch it if this phone can, or let the normal path
+            // report the failure properly.
+            if (voice == LocalVoice.KITTEN_EN && !File(target, "lexicon.txt").exists()) {
+                download(LocalVoice.ENGLISH_LEXICON_URL, {}) { input ->
+                    File(target, "lexicon.txt").outputStream().use { input.copyTo(it, 1 shl 16) }
+                }
+            }
+            check(File(target, "tokens.txt").exists()) { "The archive held no voice files." }
+            finishInstall(voice, target, folder)
+            true
+        } catch (e: Throwable) {
+            // Damaged, or not one of ours: leave nothing half-installed and download instead.
+            target.deleteRecursively()
+            false
+        } finally {
+            raw.delete()
+        }
     }
 
     private fun finishInstall(voice: LocalVoice, target: File, folder: ModelFolder) {
@@ -118,7 +159,7 @@ class LocalVoiceFiles(private val context: Context) {
         val asset = runCatching { context.assets.open("voices/${voice.archive}.tar.bz2") }.getOrNull()
             ?: return false
         return try {
-            asset.use { unpackTarBz2(voice, target, it) }
+            asset.use { unpack(voice, target, it) }
             true
         } catch (e: java.io.IOException) {
             // A damaged asset shouldn't wedge the install: fall back to the download.
@@ -127,20 +168,8 @@ class LocalVoiceFiles(private val context: Context) {
     }
 
     /** Extracts the files [wanted] keeps from a `.tar.bz2` stream. */
-    private suspend fun unpackTarBz2(voice: LocalVoice, target: File, input: InputStream) {
-        TarArchiveInputStream(BZip2CompressorInputStream(input)).use { tar ->
-            while (true) {
-                currentCoroutineContext().ensureActive()
-                val entry = tar.nextEntry ?: break
-                if (entry.isDirectory) continue
-                val path = entry.name.substringAfter('/')
-                if (path.contains("..") || !wanted(voice, path)) continue
-                val out = File(target, path)
-                out.parentFile?.mkdirs()
-                out.outputStream().use { tar.copyTo(it, 1 shl 16) }
-            }
-        }
-    }
+    private suspend fun unpack(voice: LocalVoice, target: File, input: InputStream) =
+        TarBz2.unpack(input, target) { path -> wanted(voice, path) }
 
     private suspend fun download(url: String, progress: (Double) -> Unit, consume: suspend (InputStream) -> Unit) {
         val connection = URL(url).openConnection() as HttpURLConnection

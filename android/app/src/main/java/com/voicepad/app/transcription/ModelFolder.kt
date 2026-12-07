@@ -178,7 +178,34 @@ class ModelFolder private constructor(private val context: Context) {
         }
         prefs.edit { putString("modelFolder", tree.toString()) }
         refreshState()
-        scope.launch { saveAll() }
+        scope.launch {
+            // The list of what to put here belongs in the folder from the start:
+            // a phone's folder is easiest to fill from a computer.
+            writeReadmeNow()
+            saveAll()
+        }
+    }
+
+    /**
+     * Writes (or replaces) [ModelReadme.NAME] at the folder's root: which
+     * `.tar.bz2` files the app can unpack from here, and where to get them.
+     * False when no folder is chosen or it can't be written.
+     */
+    suspend fun writeReadmeNow(): Boolean = mutex.withLock {
+        if (root() == null) return@withLock false
+        try {
+            writeText(ModelReadme.NAME, ModelReadme.TEXT)
+            true
+        } catch (e: Throwable) {
+            _state.update { it.copy(error = "Couldn't write the README to the folder: ${e.message}") }
+            false
+        }
+    }
+
+    /** [writeReadmeNow] in the background, for the Settings button. */
+    fun writeReadme() {
+        if (uri == null) return
+        scope.launch { writeReadmeNow() }
     }
 
     /** Stops using the folder (its copies stay where they are). */
@@ -201,7 +228,12 @@ class ModelFolder private constructor(private val context: Context) {
      */
     suspend fun restore(relPath: String, target: File, writeMarker: Boolean = true): Boolean = mutex.withLock {
         val index = readIndex()
-        if (index == null || !index.knows(relPath)) return@withLock restoreByListing(relPath, target, writeMarker)
+        if (index == null || !index.knows(relPath)) {
+            // A file put there by hand (a raw .tar.bz2, say) is addressed directly:
+            // the index has never seen it, and listing can answer nothing (ColorOS).
+            if (document(relPath)?.isDirectory == false) return@withLock restoreFile(relPath, target)
+            return@withLock restoreByListing(relPath, target, writeMarker)
+        }
         try {
             _state.update { it.copy(busy = "Restoring ${target.name} from the folder…") }
             if (index.dirs.contains(relPath)) {
@@ -215,10 +247,7 @@ class ModelFolder private constructor(private val context: Context) {
                 // The marker last: an interrupted copy isn't mistaken for a whole model.
                 if (writeMarker) File(target, MARKER).writeText("restored")
             } else {
-                copyDown(relPath, File(target.path + ".part"))
-                val part = File(target.path + ".part")
-                check(part.length() > 0) { "Incomplete copy." }
-                check(part.renameTo(target)) { "Couldn't save ${target.name}." }
+                copyIn(relPath, target)
             }
             true
         } catch (e: Throwable) {
@@ -229,6 +258,31 @@ class ModelFolder private constructor(private val context: Context) {
         } finally {
             _state.update { it.copy(busy = null) }
         }
+    }
+
+    /** Restores a single file the index doesn't know about, addressed directly by its path. */
+    private fun restoreFile(relPath: String, target: File): Boolean {
+        try {
+            _state.update { it.copy(busy = "Restoring ${target.name} from the folder…") }
+            copyIn(relPath, target)
+            return true
+        } catch (e: Throwable) {
+            // A damaged copy in the folder: the caller falls back to downloading.
+            target.delete()
+            File(target.path + ".part").delete()
+            _state.update { it.copy(error = "Couldn't restore ${target.name} from the folder: ${e.message}") }
+            return false
+        } finally {
+            _state.update { it.copy(busy = null) }
+        }
+    }
+
+    /** Copies one file in as `<target>.part`, then renames it, so a half copy never looks whole. */
+    private fun copyIn(relPath: String, target: File) {
+        copyDown(relPath, File(target.path + ".part"))
+        val part = File(target.path + ".part")
+        check(part.length() > 0) { "Incomplete copy." }
+        check(part.renameTo(target)) { "Couldn't save ${target.name}." }
     }
 
     /** Restores a directory the index doesn't know about, by listing the folder (works where listing does). */
@@ -315,6 +369,27 @@ class ModelFolder private constructor(private val context: Context) {
             .filter { it.isDirectory && it.findFile(MARKER) != null }
             .mapNotNull { it.name }
             .sorted()
+    }
+
+    /**
+     * Which of [candidates] (archive names) the folder holds as a raw
+     * `<name>.tar.bz2` under [top], ready to be unpacked.
+     *
+     * Asked by name rather than by listing: a file copied in from a computer
+     * isn't in the index, and listing is what ColorOS's provider answers with
+     * nothing.
+     */
+    suspend fun rawArchives(top: String, candidates: List<String>): List<String> = mutex.withLock {
+        val found = LinkedHashSet<String>()
+        for (archive in candidates) {
+            if (document(ModelArchivePaths.rawArchive(top, archive)) != null) found += archive
+        }
+        readIndex()?.files?.keys?.forEach { path ->
+            if (!path.startsWith("$top/")) return@forEach
+            val rest = path.removePrefix("$top/")
+            if ('/' !in rest) ModelArchivePaths.archiveOf(rest)?.let(found::add)
+        }
+        found.sorted()
     }
 
     /** The text of the file at [relPath], or null when it isn't there. */

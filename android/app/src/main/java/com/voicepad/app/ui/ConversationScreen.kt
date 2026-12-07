@@ -129,6 +129,8 @@ import com.voicepad.app.glasses.GlassesScope
 import com.voicepad.app.glasses.GlassesScreen
 import com.voicepad.app.glasses.GlassesStatus
 import com.voicepad.app.transcription.DeviceRomanizer
+import com.voicepad.app.transcription.ModelArchivePaths
+import com.voicepad.app.transcription.ModelFolder
 import com.voicepad.app.transcription.TranslationEngine
 import com.voicepad.app.transcription.CapabilityTier
 import com.voicepad.app.transcription.EngineChoice
@@ -1603,6 +1605,8 @@ private fun ConversationSettingsSheet(
                 )
             }
 
+            SectionTitle("Model folder")
+            ModelFolderSection()
             SectionTitle("Microphone")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
@@ -1758,6 +1762,80 @@ private fun ConversationSettingsSheet(
             Spacer(Modifier.height(32.dp))
         }
     }
+}
+
+/** Archive names the app knows how to unpack, for listing what the folder holds. */
+private val MODEL_ARCHIVE_NAMES: List<String> =
+    EngineChoice.entries.flatMap { it.components }.map { it.archive }.filter { it.isNotEmpty() }.distinct()
+
+private val VOICE_ARCHIVE_NAMES: List<String> = LocalVoice.entries.map { it.archive }
+
+/** What the folder holds under [top]: whole models, and raw .tar.bz2 files it will unpack. */
+private suspend fun folderContents(folder: ModelFolder, top: String, candidates: List<String>): List<String> {
+    val dirs = folder.listDirs(top)
+    val raws = folder.rawArchives(top, candidates).filterNot { it in dirs }
+    return dirs.map { "$it (unpacked)" } + raws.map { "$it.tar.bz2 (will be unpacked)" }
+}
+
+/**
+ * The optional model folder: chosen here, and filled from a computer when the
+ * download site can't be reached. A .tar.bz2 copied into it is unpacked by
+ * the app in place of a download.
+ */
+@Composable
+private fun ModelFolderSection() {
+    val context = LocalContext.current
+    val folder = remember { ModelFolder.get(context) }
+    val state by folder.state.collectAsStateWithLifecycle()
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree != null) folder.choose(tree)
+    }
+    var models by remember { mutableStateOf(emptyList<String>()) }
+    var voices by remember { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(state.folderName, state.busy != null, state.error) {
+        if (state.folderName == null || state.unavailable) {
+            models = emptyList()
+            voices = emptyList()
+        } else {
+            models = folderContents(folder, ModelArchivePaths.MODELS, MODEL_ARCHIVE_NAMES)
+            voices = folderContents(folder, ModelArchivePaths.VOICES, VOICE_ARCHIVE_NAMES)
+        }
+    }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(state.folderName ?: "Not set")
+            Text(
+                when {
+                    state.unavailable -> "The folder can't be reached now. Choose it again."
+                    state.busy != null -> state.busy.orEmpty()
+                    state.folderName != null -> "Downloads are copied here, and anything put here is unpacked instead of downloaded."
+                    else -> "Optional: a folder that keeps the models outside the app, so they survive a reinstall."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (state.unavailable) MaterialTheme.colorScheme.error else muted,
+            )
+        }
+        TextButton(onClick = { pickFolder.launch(null) }) { Text(if (state.folderName == null) "Choose" else "Change") }
+    }
+    if (state.folderName != null && !state.unavailable) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = folder::writeReadme) { Text("Write README") }
+            TextButton(onClick = folder::forget) { Text("Forget") }
+        }
+        Text(
+            "Copy the .tar.bz2 files listed in the folder's README into it: the app will unpack them instead of downloading.",
+            style = MaterialTheme.typography.bodySmall, color = muted,
+        )
+        if (models.isEmpty() && voices.isEmpty()) {
+            Text("Nothing recognised in the folder yet.", style = MaterialTheme.typography.bodySmall, color = muted)
+        } else {
+            models.forEach { Text("Models: $it", style = MaterialTheme.typography.bodySmall, color = muted) }
+            voices.forEach { Text("Voices: $it", style = MaterialTheme.typography.bodySmall, color = muted) }
+        }
+    }
+    state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
 }
 
 @Composable

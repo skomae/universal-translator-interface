@@ -33,7 +33,11 @@ copied, edited, re-transcribed and rolled back through its revision history.
   unpacking the archive on the phone. The folder is synced at launch, so
   packs downloaded later are picked up too. (An access token wouldn't speed
   downloads up: GitHub serves public release files from its CDN the same
-  either way.)
+  either way.) The other way round works too, for a phone that can't reach
+  GitHub: copy a release `.tar.bz2` straight into the folder (Settings → Model
+  folder → *Write README* puts the file names, links and checksums there), and
+  the app unpacks it in place of the download, then copies the unpacked model
+  into the folder for next time. Settings lists what the folder holds.
 - **Quick model switcher**: tap the model name (top left) to switch between
   models already on the phone, e.g. Auto: Western ↔ Auto: Asian + English.
 - **Background voices** (ear button, top bar; also in Settings and the
