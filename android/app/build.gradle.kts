@@ -56,10 +56,14 @@ val downloadSileroVad by tasks.registering {
 // (CI does); local debug builds stay small and quick, and install() falls back
 // to the download URL when the asset is absent.
 val bundleAsrModel = (findProperty("bundleModel") as String?)?.toBoolean() ?: false
-val bundledAsrArchives = listOf(
-    "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2",
-    "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
-)
+// -PbundleUniversal=true also bundles Whisper turbo so universal (all-languages)
+// mode is offline too; the plain full APK bundles only the zh<->en pair.
+val bundleUniversal = (findProperty("bundleUniversal") as String?)?.toBoolean() ?: false
+val bundledAsrArchives = buildList {
+    add("sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2")
+    add("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2")
+    if (bundleUniversal) add("sherpa-onnx-whisper-turbo.tar.bz2")
+}
 val downloadBundledAsrModel by tasks.registering {
     description = "Fetches the bundled ASR models into assets for offline first run."
     val targets = bundledAsrArchives.map {

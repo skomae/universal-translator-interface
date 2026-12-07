@@ -90,10 +90,12 @@ jobs:
       - name: Unit tests
         run: ./gradlew testDebugUnitTest --no-daemon
 
-      # Two APKs of the same app version: the lite one fetches its models on
-      # demand, the full one bundles ASR + Bergamot + MeloTTS for offline use
-      # (China, a de-Googled phone). Build the lite one first, while the
-      # bundleModel assets have not been downloaded into the working tree yet.
+      # Three APKs of the same app version:
+      #   - lite: downloads its models on first use (small).
+      #   - zh-en: bundles the Chinese<->English pair + voice (offline zh<->en).
+      #   - full (unsuffixed): also bundles Whisper turbo for universal mode.
+      # Build lite first, while the bundleModel assets have not been downloaded
+      # into the working tree yet.
       - name: Build lite release APK (downloads its models on first use)
         run: ./gradlew assembleRelease -PbundleModel=false --no-daemon
 
@@ -101,10 +103,17 @@ jobs:
         shell: bash
         run: cp app/build/outputs/apk/release/app-release.apk "UniversalTranslator-${{ steps.version.outputs.name }}-lite.apk"
 
-      - name: Build full release APK (bundles ASR, translation and voice)
+      - name: Build zh-en release APK (bundles the Chinese<->English pair + voice)
         run: ./gradlew assembleRelease -PbundleModel=true --no-daemon
 
-      - name: Name the full APK
+      - name: Name the zh-en APK
+        shell: bash
+        run: cp app/build/outputs/apk/release/app-release.apk "UniversalTranslator-${{ steps.version.outputs.name }}-zh-en.apk"
+
+      - name: Build universal release APK (adds Whisper turbo for all languages)
+        run: ./gradlew assembleRelease -PbundleModel=true -PbundleUniversal=true --no-daemon
+
+      - name: Name the universal APK
         shell: bash
         run: cp app/build/outputs/apk/release/app-release.apk "UniversalTranslator-${{ steps.version.outputs.name }}.apk"
 
@@ -113,14 +122,15 @@ jobs:
         shell: bash
         run: |
           echo "lite=android/UniversalTranslator-${{ steps.version.outputs.name }}-lite.apk" >> "$GITHUB_OUTPUT"
+          echo "zhen=android/UniversalTranslator-${{ steps.version.outputs.name }}-zh-en.apk" >> "$GITHUB_OUTPUT"
           echo "full=android/UniversalTranslator-${{ steps.version.outputs.name }}.apk" >> "$GITHUB_OUTPUT"
 
-      - name: Check both APKs are signed with the release key
+      - name: Check all APKs are signed with the release key
         if: steps.signing.outputs.signed == 'true'
         shell: bash
         run: |
           apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
-          for apk in "${{ steps.apk.outputs.lite }}" "${{ steps.apk.outputs.full }}"; do
+          for apk in "${{ steps.apk.outputs.lite }}" "${{ steps.apk.outputs.zhen }}" "${{ steps.apk.outputs.full }}"; do
             echo "== $apk"
             "$apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/certs.txt"
             cat "$RUNNER_TEMP/certs.txt"
@@ -133,6 +143,7 @@ jobs:
           name: UniversalTranslator-android-${{ steps.version.outputs.name }}
           path: |
             ${{ steps.apk.outputs.lite }}
+            ${{ steps.apk.outputs.zhen }}
             ${{ steps.apk.outputs.full }}
 
       - name: Publish GitHub Release
@@ -144,12 +155,14 @@ jobs:
           target_commitish: ${{ github.sha }}
           files: |
             ${{ steps.apk.outputs.lite }}
+            ${{ steps.apk.outputs.zhen }}
             ${{ steps.apk.outputs.full }}
           generate_release_notes: true
           body: |
-            Android APKs for Universal Translator Interface ${{ steps.version.outputs.name }}. Both are the same version; pick one and open it on your phone (allow installs from this source when asked).
+            Android APKs for Universal Translator Interface ${{ steps.version.outputs.name }}. Same version; pick the one that fits and open it on your phone (allow installs from this source when asked).
 
-            - `UniversalTranslator-${{ steps.version.outputs.name }}.apk` — **full**: speech recognition, translation and the MeloTTS voice are bundled, so it works with no network at all from the first conversation. Pick this for offline use or a network-restricted phone (e.g. in China). Larger download.
+            - `UniversalTranslator-${{ steps.version.outputs.name }}.apk` — **full**: bundles speech recognition for all languages (Whisper turbo) plus the Chinese↔English pair (SenseVoice + Parakeet), Bergamot translation and the MeloTTS voice. Works offline from the first conversation. Largest download.
+            - `UniversalTranslator-${{ steps.version.outputs.name }}-zh-en.apk` — **Chinese↔English full**: bundles the Chinese↔English pair (SenseVoice + Parakeet), Bergamot and the MeloTTS voice, all offline. Universal (all-languages) mode still downloads Whisper turbo on first use. Smaller than full.
             - `UniversalTranslator-${{ steps.version.outputs.name }}-lite.apk` — **lite**: small download; the models and voice fetch once, on first use, over Wi-Fi.
 
             Everything runs on the phone either way: speech recognition, translation and text to speech.
