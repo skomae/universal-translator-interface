@@ -131,6 +131,7 @@ jobs:
         run: |
           apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
           for apk in "${{ steps.apk.outputs.lite }}" "${{ steps.apk.outputs.zhen }}" "${{ steps.apk.outputs.full }}"; do
+            apk="${apk#android/}"   # run steps execute in android/; the stored path is root-relative
             echo "== $apk"
             "$apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/certs.txt"
             cat "$RUNNER_TEMP/certs.txt"

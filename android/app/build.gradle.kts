@@ -85,24 +85,34 @@ val downloadBundledAsrModel by tasks.registering {
     }
 }
 
-// MeloTTS Chinese/English voice for on-device speech. Bundled only in the full
-// build (-PbundleModel=true) so the APK can talk with no download at all; the
-// lite build fetches it on first use. Kept as the raw .tar.bz2 (noCompress
-// below) so install() can stream it through the same unpacker as a download.
-val bundledMeloArchive = "vits-melo-tts-zh_en.tar.bz2"
-val bundledMeloVoice = layout.projectDirectory.file("src/main/assets/voices/$bundledMeloArchive")
-val downloadBundledMeloVoice by tasks.registering {
-    description = "Fetches the MeloTTS zh/en voice into assets for offline speech."
-    val target = bundledMeloVoice.asFile
-    outputs.file(target)
-    onlyIf { bundleAsrModel && !target.exists() }
+// The on-device voices bundled in the full build (-PbundleModel=true) so the
+// APK can speak with no download at all; the lite build fetches them on first
+// use. MeloTTS speaks Chinese (and Cantonese via the yue->zh mapping); Kitten
+// speaks English, which the translate-to-English flow needs for its output.
+// Kept as the raw .tar.bz2 (noCompress below) so install() can stream them
+// through the same unpacker as a download.
+val bundledVoiceArchives = listOf(
+    "vits-melo-tts-zh_en.tar.bz2",
+    "kitten-nano-en-v0_8-int8.tar.bz2",
+)
+val downloadBundledVoices by tasks.registering {
+    description = "Fetches the bundled voices into assets for offline speech."
+    val targets = bundledVoiceArchives.map {
+        layout.projectDirectory.file("src/main/assets/voices/$it").asFile
+    }
+    outputs.files(targets)
+    onlyIf { bundleAsrModel && targets.any { !it.exists() } }
     doLast {
-        target.parentFile.mkdirs()
-        val url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$bundledMeloArchive"
-        logger.lifecycle("Downloading $url")
-        val tmp = File(target.path + ".part")
-        URI(url).toURL().openStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
-        tmp.renameTo(target)
+        for (archive in bundledVoiceArchives) {
+            val target = File(layout.projectDirectory.asFile, "src/main/assets/voices/$archive")
+            if (target.exists()) continue
+            target.parentFile.mkdirs()
+            val url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$archive"
+            logger.lifecycle("Downloading $url")
+            val tmp = File(target.path + ".part")
+            URI(url).toURL().openStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
+            tmp.renameTo(target)
+        }
     }
 }
 
@@ -222,7 +232,7 @@ val downloadBundledBergamotModels by tasks.registering {
     }
 }
 
-tasks.named("preBuild") { dependsOn(downloadSherpaOnnx, downloadSileroVad, downloadBundledAsrModel, downloadBundledMeloVoice, downloadBundledBergamotModels) }
+tasks.named("preBuild") { dependsOn(downloadSherpaOnnx, downloadSileroVad, downloadBundledAsrModel, downloadBundledVoices, downloadBundledBergamotModels) }
 
 // Release signing comes from environment variables (set by CI from repo
 // secrets). Without them the release build falls back to the debug key.
