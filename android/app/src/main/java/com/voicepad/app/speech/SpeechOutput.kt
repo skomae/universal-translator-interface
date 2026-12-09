@@ -4,15 +4,19 @@ import android.content.Context
 import com.voicepad.app.CrashGuard
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.os.Build
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.core.content.edit
+import com.voicepad.app.BuildConfig
 import com.voicepad.app.DebugLog
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -85,7 +89,10 @@ class SpeechOutput(private val context: Context) {
     )
     val state: StateFlow<State> = _state.asStateFlow()
 
-    private class Request(val id: String, val text: String, val language: String)
+    private class Request(
+        val id: String, val text: String, val language: String,
+        val done: CompletableDeferred<Unit> = CompletableDeferred(),
+    )
 
     private val queue = ArrayDeque<Request>()
     private var current: Job? = null
@@ -108,10 +115,16 @@ class SpeechOutput(private val context: Context) {
         }
     }
 
-    /** Says [text] after whatever is already playing or queued. */
-    fun enqueue(id: String, text: String, language: String) {
-        queue += Request(id, text, language)
+    /**
+     * Says [text] after whatever is already playing or queued. The returned deferred
+     * completes once the clip has been played and fails if the line couldn't be made,
+     * so a caller that reads turns aloud can retry the ones that didn't come out.
+     */
+    fun enqueue(id: String, text: String, language: String): CompletableDeferred<Unit> {
+        val request = Request(id, text, language)
+        queue += request
         if (current?.isActive != true) next()
+        return request.done
     }
 
     fun stop() {
@@ -134,9 +147,11 @@ class SpeechOutput(private val context: Context) {
                 val clip = clipFor(request.text, request.language) { _state.update { it.copy(generating = true) } }
                 _state.update { it.copy(generating = false) }
                 play(clip)
+                request.done.complete(Unit)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
+                request.done.completeExceptionally(e)
                 DebugLog.w(TAG, "couldn't say '${request.text}' as '${request.language}'", e)
                 _state.update { it.copy(generating = false, error = e.message ?: "Couldn't speak that.") }
             }
@@ -199,11 +214,12 @@ class SpeechOutput(private val context: Context) {
                         CrashGuard.during(CrashGuard.Risky.LOCAL_VOICE) { LocalSynthesizer(local, files.directory(local)) }
                     }
                     // Kitten drops words that aren't in its dictionary. Where there's a
-                    // phone engine to hand the line to, let it say it properly; where
-                    // there isn't (the Retroid ships with none), saying the rest beats
-                    // saying nothing, as long as the gap gets named.
+                    // phone engine that can actually speak the language, let it say the
+                    // line properly; where there isn't one that can (the Retroid ships
+                    // with no engine at all, and the Find N6's speaks only Chinese),
+                    // saying the rest beats saying nothing, as long as the gap gets named.
                     val unknown = synth.knownWords?.let { SpeechText.unknownWords(prepared, it) }.orEmpty()
-                    if (unknown.isNotEmpty() && hasSystemEngine()) {
+                    if (unknown.isNotEmpty() && systemCanSpeak(language)) {
                         null
                     } else {
                         leftOut = unknown
@@ -245,6 +261,16 @@ class SpeechOutput(private val context: Context) {
         }.getOrDefault(true)
         systemEngines = found
         found
+    }
+
+    /** Whether the phone's own voice can speak [language]; per language, asked once. */
+    private val systemLanguages = mutableMapOf<String, Boolean>()
+
+    private suspend fun systemCanSpeak(language: String): Boolean = systemLanguages.getOrPut(language) {
+        if (!hasSystemEngine()) return@getOrPut false
+        val tts = runCatching { systemTts() }.getOrNull() ?: return@getOrPut false
+        val result = tts.setLanguage(Locale.forLanguageTag(if (language == "yue") "zh-HK" else language))
+        result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED
     }
 
     /** The local voice to use for [language], downloading it in the background the first time. */
@@ -365,6 +391,206 @@ class SpeechOutput(private val context: Context) {
             throw IllegalStateException("The phone's text-to-speech isn't available.")
         }
         tts
+    }
+
+    // endregion
+
+    // region Bench
+
+    /**
+     * Debug only — `--es ttsbench true`: measures every path that speaks.
+     * Installed voices (and whether this network can download a missing one),
+     * cold-load and per-phrase synthesis times, what the activation decision
+     * picks per language, end-to-end time to first sound through [say], and
+     * the phone's own engine. Writes `<external files>/tts-results.txt`.
+     */
+    fun runBench() {
+        if (!BuildConfig.DEBUG) return
+        val report = File(context.getExternalFilesDir(null) ?: context.filesDir, "tts-results.txt").apply { writeText("") }
+        val log: (String) -> Unit = { line ->
+            DebugLog.i(TAG, line)
+            report.appendText(line + "\n")
+        }
+        scope.launch {
+            try {
+                log("device=${Build.MANUFACTURER} ${Build.MODEL} android=${Build.VERSION.SDK_INT} version=${BuildConfig.VERSION_NAME}(${BuildConfig.VERSION_CODE})")
+                log("useLocalVoices=${_state.value.useLocalVoices} cacheClips=${cacheDir.listFiles()?.size ?: 0}")
+                voiceFacts(log)
+                // A voice that isn't installed yet: try to get it, capped — the
+                // synthesis tests below need something to work with, and a
+                // network that can't reach the download site is itself a finding.
+                for (voice in LocalVoice.entries) {
+                    if (files.isInstalled(voice)) continue
+                    log("voice ${voice.name} not installed; trying to install (90 s cap)")
+                    val t = SystemClock.elapsedRealtime()
+                    val ok = withTimeoutOrNull(90_000) {
+                        runCatching { files.install(voice) { } }
+                            .onFailure { log("  install failed: ${it.message}") }
+                            .isSuccess
+                    } == true
+                    log("  install ${if (ok) "ok" else "NOT complete"} in ${SystemClock.elapsedRealtime() - t} ms")
+                }
+                voiceFacts(log)
+                synthBench(log)
+                endToEnd(log)
+                systemBench(log)
+                log("DONE")
+            } catch (e: Throwable) {
+                log("ERROR: ${e.message ?: e}")
+                DebugLog.w(TAG, "ttsbench failed", e)
+            }
+        }
+    }
+
+    private fun voiceFacts(log: (String) -> Unit) {
+        for (voice in LocalVoice.entries) {
+            val dir = files.directory(voice)
+            val listing = dir.listFiles()?.sortedBy { it.name }?.joinToString(", ") { "${it.name}(${it.length()})" } ?: "dir missing"
+            log("voice ${voice.name} installed=${files.isInstalled(voice)} languages=${voice.languages} files=[$listing]")
+        }
+        val engines = runCatching {
+            context.packageManager.queryIntentServices(android.content.Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE), 0)
+        }.getOrNull().orEmpty()
+        log("systemTtsEngines=${engines.size} ${engines.joinToString(", ") { it.serviceInfo.packageName }}")
+        // What the activation decision picks per language, right now.
+        for (language in listOf("en", "zh", "yue", "fr")) {
+            val voice = LocalVoice.forLanguage(language)
+            val path = when {
+                !_state.value.useLocalVoices -> "system (local voices off)"
+                voice == null -> "system (no local voice for $language)"
+                files.isInstalled(voice) -> "local ${voice.name}"
+                else -> "download ${voice.name}, then system"
+            }
+            log("decision $language -> $path")
+        }
+    }
+
+    private suspend fun synthBench(log: (String) -> Unit) {
+        val phrases = mapOf(
+            LocalVoice.KITTEN_EN to listOf(
+                "We should leave around six o'clock.",
+                "The meeting was postponed until next Wednesday.",
+                "I've been learning Chinese for about six months now.",
+                "Could you help me with my luggage, Professor Zhang?",
+                "The restaurant around the corner makes excellent dumplings.",
+            ),
+            LocalVoice.MELO_ZH to listOf(
+                "我们大概六点钟出发。",
+                "会议推迟到下星期三了。",
+                "我学中文已经大约六个月了。",
+                "你能帮我把行李拿一下吗？",
+                "外面的天气好像要下雨。",
+            ),
+        )
+        for ((voice, texts) in phrases) {
+            if (!files.isInstalled(voice)) {
+                log("voice ${voice.name}: not installed, skipping synthesis")
+                continue
+            }
+            val made = withContext(Dispatchers.Default) {
+                val t0 = SystemClock.elapsedRealtime()
+                val synth = runCatching { CrashGuard.during(CrashGuard.Risky.LOCAL_VOICE) { LocalSynthesizer(voice, files.directory(voice)) } }
+                val loadMs = SystemClock.elapsedRealtime() - t0
+                val s = synth.getOrNull()
+                if (s == null) {
+                    log("voice ${voice.name}: LOAD FAILED after ${loadMs} ms: ${synth.exceptionOrNull()?.message}")
+                    return@withContext null
+                }
+                log("voice ${voice.name}: cold load ${loadMs} ms, knownWords=${s.knownWords?.size ?: -1}")
+                for (text in texts) {
+                    val prepared = if (voice == LocalVoice.KITTEN_EN) SpeechText.spellNumbers(text) else text
+                    val unknown = s.knownWords?.let { SpeechText.unknownWords(prepared, it) }.orEmpty()
+                    val t1 = SystemClock.elapsedRealtime()
+                    val audio = runCatching { s.generate(prepared) }
+                    val genMs = SystemClock.elapsedRealtime() - t1
+                    val a = audio.getOrNull()
+                    if (a == null) {
+                        log("  gen FAILED ${genMs} ms: ${audio.exceptionOrNull()?.message} — '${text.take(36)}'")
+                        continue
+                    }
+                    val audioMs = a.samples.size * 1000L / a.sampleRate
+                    val rtf = if (audioMs > 0) genMs * 100.0 / audioMs else -1.0
+                    log("  gen ${genMs} ms, audio ${audioMs} ms, RTF ${"%.2f".format(rtf)}, unknown=${unknown.size}${if (unknown.isEmpty()) "" else unknown.take(6)} — '${text.take(36)}'")
+                }
+                s.release()
+                true
+            }
+            if (made == null) continue
+        }
+    }
+
+    private suspend fun endToEnd(log: (String) -> Unit) {
+        val epoch = System.currentTimeMillis()
+        val tests = listOf(
+            Triple("en", "Test run $epoch clean English voice.", "all words known"),
+            Triple("en", "Test run $epoch mapo tofu at huawei.", "OOV words — the local voice must still speak"),
+            Triple("zh", "测试运行 $epoch 中文语音。", "MeloTTS"),
+        )
+        for ((language, text, what) in tests) {
+            dismissError()
+            val t0 = SystemClock.elapsedRealtime()
+            say("bench-$language-$epoch", text, language)
+            var soundMs = -1L
+            var outcome = "no sound within 60 s"
+            while (SystemClock.elapsedRealtime() - t0 < 60_000) {
+                delay(50)
+                val st = _state.value
+                if (st.playing) {
+                    soundMs = SystemClock.elapsedRealtime() - t0
+                    // A line with gaps speaks AND notes them — playing wins over the note.
+                    outcome = "playing" + (st.error?.let { " (note: $it)" } ?: "")
+                    break
+                }
+                if (st.error != null) {
+                    outcome = "error: ${st.error}"
+                    break
+                }
+                if (st.activeId == null && !st.generating) {
+                    outcome = "finished without sound"
+                    break
+                }
+            }
+            log("say($language) [$what]: $outcome after ${if (soundMs >= 0) "$soundMs ms" else "-"}")
+            stop()
+        }
+    }
+
+    private suspend fun systemBench(log: (String) -> Unit) {
+        if (!hasSystemEngine()) {
+            log("system engine: none installed — every fallback path on this phone is silence")
+            return
+        }
+        val tts = runCatching { systemTts() }.getOrElse {
+            log("system engine: init failed: ${it.message}")
+            return
+        }
+        for (language in listOf("en", "zh", "yue")) {
+            val tag = if (language == "yue") "zh-HK" else language
+            val result = tts.setLanguage(Locale.forLanguageTag(tag))
+            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                log("system tts $tag: $result (no voice for this language)")
+                continue
+            }
+            val text = if (language == "en") "The quick brown fox jumps over the lazy dog." else "今天天气很好，我们出去散步吧。"
+            val tmp = File(cacheDir, "bench-$language.tmp")
+            val t0 = SystemClock.elapsedRealtime()
+            val ok = suspendCancellableCoroutine { cont ->
+                tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(id: String?) {}
+                    override fun onDone(id: String?) { if (cont.isActive) cont.resume(true) }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(id: String?) { if (cont.isActive) cont.resume(false) }
+                    override fun onError(id: String?, errorCode: Int) { if (cont.isActive) cont.resume(false) }
+                })
+                if (tts.synthesizeToFile(text, null, tmp, language) != TextToSpeech.SUCCESS && cont.isActive) cont.resume(false)
+            }
+            val ms = SystemClock.elapsedRealtime() - t0
+            log("system tts $tag: ${if (ok && tmp.length() > 44) "ok" else "failed"} in $ms ms (${tmp.length()} bytes)")
+            tmp.delete()
+        }
+        runCatching { tts.shutdown() }
+        system = null
+        systemReady = null
     }
 
     // endregion

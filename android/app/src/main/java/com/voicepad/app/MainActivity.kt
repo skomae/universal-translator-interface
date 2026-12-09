@@ -32,6 +32,7 @@ import com.voicepad.app.ui.CrashReportDialog
 import com.voicepad.app.ui.OnboardingScreen
 import com.voicepad.app.ui.VoicePadTheme
 import com.voicepad.app.ui.isDark
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -53,6 +54,8 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_ENGINE = "engine"
         /** Debug-only extra: `--es switchtest <dir>` replays WAV pairs through the re-cut. */
         const val EXTRA_SWITCH_DIR = "switchtest"
+        /** Debug-only extra: `--es ttsbench true` measures the speech output, for testing. */
+        const val EXTRA_TTS_BENCH = "ttsbench"
         /** Debug-only extra: `--es layout transcript` starts in the transcript layout. */
         const val EXTRA_LAYOUT = "layout"
         /** This fork translates into English: the reader's side is fixed. */
@@ -106,6 +109,19 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.DEBUG && intent?.hasExtra(EXTRA_SWITCH_DIR) == true) {
             val name = intent?.getStringExtra(EXTRA_SWITCH_DIR).orEmpty()
             getExternalFilesDir(null)?.let { root -> conversation.runSwitchTests(java.io.File(root, name)) }
+        }
+        // ... and `--es ttsbench true` benchmarks the speech output. Waits for the
+        // engine first so its load doesn't steal CPU from the voice measurements.
+        if (BuildConfig.DEBUG && intent?.getStringExtra(EXTRA_TTS_BENCH) == "true") {
+            lifecycleScope.launch {
+                var waited = 0
+                while (!host.isEngineReady && waited < 90_000) {
+                    delay(1000)
+                    waited += 1000
+                }
+                DebugLog.i("TTSBENCH", "engine ready=${host.isEngineReady} after ${waited} ms of waiting")
+                app.speech.runBench()
+            }
         }
         setContent {
             val state by host.state.collectAsStateWithLifecycle()
