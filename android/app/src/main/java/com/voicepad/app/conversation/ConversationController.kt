@@ -628,7 +628,10 @@ class ConversationController(
         TypingBubble.show(
             context,
             onPause = ::stopListening,
-            onOpen = { TypingBubble.openApp() },
+            onOpen = {
+                TypingBubble.openApp()
+                resumeConversation()
+            },
         )
         if (bubbleJob?.isActive == true) return
         bubbleJob = scope.launch {
@@ -651,6 +654,18 @@ class ConversationController(
         bubbleJob?.cancel()
         bubbleJob = null
         TypingBubble.hide()
+    }
+
+    /**
+     * The user tapped the capsule: bring the conversation back — open it when
+     * it's closed, resume listening when it's paused. A no-op while translating.
+     * open() alone is not enough: it ignores the call while the conversation is
+     * already visible, and onAppStarted only resumes a conversation that was
+     * paused by going to the background.
+     */
+    private fun resumeConversation() {
+        if (!_state.value.visible) open()
+        else if (!_state.value.listening) startListening()
     }
 
     // endregion
