@@ -16,6 +16,7 @@ import com.voicepad.app.conversation.ConversationMode
 import com.voicepad.app.transcription.AutoEngine
 import com.voicepad.app.transcription.CapabilityDetector
 import com.voicepad.app.transcription.EngineChoice
+import com.voicepad.app.transcription.InstallSource
 import com.voicepad.app.transcription.ModelManager
 import com.voicepad.app.transcription.SherpaEngine
 import com.voicepad.app.transcription.SpeechEngine
@@ -50,7 +51,8 @@ class TranslatorHost(
 ) {
     sealed interface EngineStatus {
         data object Idle : EngineStatus
-        data class Loading(val progress: Double, val downloading: Boolean) : EngineStatus
+        /** [source] says whether the files are already on the phone or being fetched, so the UI can be worded "installing" vs "downloading". Defaults to the network. */
+        data class Loading(val progress: Double, val downloading: Boolean, val source: InstallSource = InstallSource.NETWORK) : EngineStatus
         data object Ready : EngineStatus
         data class Failed(val message: String) : EngineStatus
     }
@@ -171,9 +173,22 @@ class TranslatorHost(
             val downloading = !models.isInstalled(choice)
             setStatus(EngineStatus.Loading(0.0, downloading))
             try {
-                models.install(choice) { p ->
-                    scope.launch { if (_state.value.activeEngine == choice) setStatus(EngineStatus.Loading(p, true)) }
+                var source = InstallSource.NETWORK
+                var progress = 0.0
+                fun show(p: Double) {
+                    progress = p
+                    val s = source
+                    scope.launch { if (_state.value.activeEngine == choice) setStatus(EngineStatus.Loading(p, true, s)) }
                 }
+                models.install(
+                    choice,
+                    // The source can settle after the first status went up (a
+                    // bundled model is only found once the folder paths are
+                    // ruled out): re-post at the last progress so the line
+                    // re-words itself from "downloading" to "installing".
+                    onSource = { source = it; show(progress) },
+                    progress = ::show,
+                )
                 setStatus(EngineStatus.Loading(1.0, false))
                 val loaded = withContext(Dispatchers.Default) { createEngine(choice) }
                 engineMutex.withLock { engine = loaded }

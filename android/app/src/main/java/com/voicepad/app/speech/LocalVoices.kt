@@ -7,6 +7,7 @@ import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsKittenModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
+import com.voicepad.app.transcription.InstallSource
 import com.voicepad.app.transcription.ModelArchivePaths
 import com.voicepad.app.transcription.ModelFolder
 import com.voicepad.app.transcription.TarBz2
@@ -69,18 +70,27 @@ class LocalVoiceFiles(private val context: Context) {
             path.endsWith(".fst") || path.startsWith("dict/")
     }
 
-    /** Downloads [voice] (and its dictionary); [progress] reports 0..1. */
-    suspend fun install(voice: LocalVoice, progress: (Double) -> Unit) = withContext(Dispatchers.IO) {
+    /**
+     * Installs [voice] (and its dictionary); [progress] reports 0..1.
+     * [onSource] says whether the files come from the phone (the model folder
+     * or the APK's assets) or from the network, so the UI can be worded
+     * "installing" instead of "downloading". It defaults to silence, and a
+     * caller that never hears it should assume the network. [onSource] comes
+     * before [progress] so the trailing-lambda call style keeps binding to
+     * the progress callback.
+     */
+    suspend fun install(voice: LocalVoice, onSource: (InstallSource) -> Unit = {}, progress: (Double) -> Unit) = withContext(Dispatchers.IO) {
         if (isInstalled(voice)) return@withContext
         val target = directory(voice)
         val folder = ModelFolder.get(context)
         if (folder.restore(ModelArchivePaths.directory(ModelArchivePaths.VOICES, voice.archive), target)) {
+            onSource(InstallSource.LOCAL)
             progress(1.0)
             return@withContext
         }
         // A .tar.bz2 copied into that folder by hand: the way in when the
         // download site can't be reached. Unpacked exactly as a download is.
-        if (installFromFolderArchive(voice, target, folder)) {
+        if (installFromFolderArchive(voice, target, folder, onSource)) {
             progress(1.0)
             return@withContext
         }
@@ -88,7 +98,7 @@ class LocalVoiceFiles(private val context: Context) {
         target.mkdirs()
         // The full build ships the MeloTTS voice inside the APK; unpack that
         // before spending a 167 MB download on it.
-        if (unpackBundled(voice, target)) {
+        if (unpackBundled(voice, target, onSource)) {
             finishInstall(voice, target, folder)
             progress(1.0)
             return@withContext
@@ -96,6 +106,7 @@ class LocalVoiceFiles(private val context: Context) {
         target.deleteRecursively()
         target.mkdirs()
         val extra = if (voice == LocalVoice.KITTEN_EN) 0.15 else 0.0
+        onSource(InstallSource.NETWORK)
         download(voice.downloadUrl, { p -> progress(p * (1 - extra)) }) { input ->
             unpack(voice, target, input)
         }
@@ -114,21 +125,26 @@ class LocalVoiceFiles(private val context: Context) {
      * install takes the fast path above.
      *
      * False when the folder holds no such file, or it can't be unpacked: the
-     * caller moves on to the bundled copy or the download.
+     * caller moves on to the bundled copy or the download. [onSource] hears
+     * [InstallSource.LOCAL] once the archive is in hand, and
+     * [InstallSource.NETWORK] if Kitten's dictionary has to be fetched.
      */
-    private suspend fun installFromFolderArchive(voice: LocalVoice, target: File, folder: ModelFolder): Boolean {
+    private suspend fun installFromFolderArchive(voice: LocalVoice, target: File, folder: ModelFolder, onSource: (InstallSource) -> Unit): Boolean {
         val raw = File(context.cacheDir, "${voice.archive}.tar.bz2")
         raw.delete()
         // A single file: the folder copies it by its path, no listing needed.
         if (!folder.restore(ModelArchivePaths.rawArchive(ModelArchivePaths.VOICES, voice.archive), raw, writeMarker = false)) return false
+        // The archive is on the phone now: unpacking, not fetching.
+        onSource(InstallSource.LOCAL)
         return try {
             target.deleteRecursively()
             target.mkdirs()
             raw.inputStream().buffered(1 shl 16).use { unpack(voice, target, it) }
             // Kitten's dictionary is a second download, and a voice without it
             // can't speak: fetch it if this phone can, or let the normal path
-            // report the failure properly.
+            // report the failure properly. It's always from the network.
             if (voice == LocalVoice.KITTEN_EN && !File(target, "lexicon.txt").exists()) {
+                onSource(InstallSource.NETWORK)
                 download(LocalVoice.ENGLISH_LEXICON_URL, {}) { input ->
                     File(target, "lexicon.txt").outputStream().use { input.copyTo(it, 1 shl 16) }
                 }
@@ -154,10 +170,13 @@ class LocalVoiceFiles(private val context: Context) {
      * Unpacks `assets/voices/<archive>.tar.bz2` into [target] when the build
      * bundled it. False when there is no such asset (a lite build) or it can't
      * be read; the caller clears any partial files and downloads instead.
+     * [onSource] hears [InstallSource.LOCAL] once the asset is open.
      */
-    private suspend fun unpackBundled(voice: LocalVoice, target: File): Boolean {
+    private suspend fun unpackBundled(voice: LocalVoice, target: File, onSource: (InstallSource) -> Unit): Boolean {
         val asset = runCatching { context.assets.open("voices/${voice.archive}.tar.bz2") }.getOrNull()
             ?: return false
+        // The voice ships inside the APK: unpacking, not fetching.
+        onSource(InstallSource.LOCAL)
         return try {
             asset.use { unpack(voice, target, it) }
             true

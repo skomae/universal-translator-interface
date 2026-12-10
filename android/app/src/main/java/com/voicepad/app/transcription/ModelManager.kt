@@ -9,6 +9,9 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
+/** Where an install's files come from: the phone already has them, or they're being fetched. */
+enum class InstallSource { LOCAL, NETWORK }
+
 /** Downloads and unpacks sherpa-onnx model archives into app storage. */
 class ModelManager(private val context: Context) {
     private val modelsDir = File(context.filesDir, "models").apply { mkdirs() }
@@ -27,17 +30,28 @@ class ModelManager(private val context: Context) {
 
     fun discard(archive: String) = directory(archive).deleteRecursively()
 
-    /** Downloads every archive [choice] needs; [progress] reports 0..1 across all of them. */
-    suspend fun install(choice: EngineChoice, progress: (Double) -> Unit) {
+    /**
+     * Installs every archive [choice] needs; [progress] reports 0..1 across all
+     * of them. [onSource] says where each archive comes from — already on the
+     * phone (the user's model folder, or the APK's assets) or being downloaded
+     * — so the UI can be worded "installing" instead of "downloading". It
+     * fires when the source settles, before that archive's progress starts; a
+     * local attempt that turns out damaged is followed by the next source's
+     * report. A caller that never hears it should assume the network.
+     *
+     * [onSource] comes before [progress] so the trailing-lambda call style
+     * keeps binding to the progress callback.
+     */
+    suspend fun install(choice: EngineChoice, onSource: (InstallSource) -> Unit = {}, progress: (Double) -> Unit) {
         val parts = choice.components
         parts.forEachIndexed { i, part ->
-            installOne(part) { p -> progress((i + p) / parts.size) }
+            installOne(part, onSource) { p -> progress((i + p) / parts.size) }
         }
         progress(1.0)
     }
 
-    private suspend fun installOne(choice: EngineChoice, progress: (Double) -> Unit) =
-        install(choice.archive, choice.downloadUrl, ::wanted, progress)
+    private suspend fun installOne(choice: EngineChoice, onSource: (InstallSource) -> Unit, progress: (Double) -> Unit) =
+        install(choice.archive, choice.downloadUrl, ::wanted, progress, onSource)
 
     /**
      * Installs the model for [archive], in the order that avoids the network:
@@ -45,25 +59,31 @@ class ModelManager(private val context: Context) {
      * that folder, the copy bundled in the APK, then the `.tar.bz2` at [url].
      *
      * Only the files [keep] accepts (by path below the archive's top folder)
-     * are kept. [progress] reports 0..1.
+     * are kept. [progress] reports 0..1. [onSource] reports where the files
+     * come from as each source settles: [InstallSource.LOCAL] once the
+     * model-folder copy, the folder's `.tar.bz2` or the APK asset is in hand,
+     * [InstallSource.NETWORK] before the download at [url]. A source that
+     * turns out damaged is followed by the next one's report.
      */
     suspend fun install(
         archive: String,
         url: String,
         keep: (String) -> Boolean,
         progress: (Double) -> Unit,
+        onSource: (InstallSource) -> Unit = {},
     ) = withContext(Dispatchers.IO) {
         if (isInstalled(archive)) return@withContext
         val target = directory(archive)
         val folder = ModelFolder.get(context)
         // A copy kept in the user's model folder (e.g. from before a reinstall) beats downloading.
         if (folder.restore(ModelArchivePaths.directory(ModelArchivePaths.MODELS, archive), target)) {
+            onSource(InstallSource.LOCAL)
             progress(1.0)
             return@withContext
         }
         // One .tar.bz2 copied into that folder by hand: the way in when the
         // download site can't be reached. Unpacked exactly as a download is.
-        if (installFromFolderArchive(archive, target, keep, folder, progress)) {
+        if (installFromFolderArchive(archive, target, keep, folder, progress, onSource)) {
             progress(1.0)
             return@withContext
         }
@@ -75,6 +95,7 @@ class ModelManager(private val context: Context) {
         val assetPath = "models/$archive.tar.bz2"
         val assetFd = runCatching { context.assets.openFd(assetPath) }.getOrNull()
         if (assetFd != null) {
+            onSource(InstallSource.LOCAL)
             val total = runCatching { assetFd.length }.getOrDefault(0L)
             val counting = CountingInputStream(context.assets.open(assetPath).buffered(1 shl 16)) { read ->
                 if (total > 0) progress((read.toDouble() / total).coerceAtMost(0.999))
@@ -89,6 +110,7 @@ class ModelManager(private val context: Context) {
             return@withContext
         }
 
+        onSource(InstallSource.NETWORK)
         val connection = URL(url).openConnection() as HttpURLConnection
         connection.instanceFollowRedirects = true
         connection.connectTimeout = 30_000
@@ -113,7 +135,8 @@ class ModelManager(private val context: Context) {
      * install takes the fast path above.
      *
      * False when the folder holds no such file, or it can't be unpacked: the
-     * caller moves on to the bundled copy or the download.
+     * caller moves on to the bundled copy or the download. [onSource] hears
+     * [InstallSource.LOCAL] once the file is in hand and unpacking begins.
      */
     private suspend fun installFromFolderArchive(
         archive: String,
@@ -121,11 +144,15 @@ class ModelManager(private val context: Context) {
         keep: (String) -> Boolean,
         folder: ModelFolder,
         progress: (Double) -> Unit,
+        onSource: (InstallSource) -> Unit,
     ): Boolean {
         val raw = File(context.cacheDir, "$archive.tar.bz2")
         raw.delete()
         // A single file: the folder copies it by its path, no listing needed.
         if (!folder.restore(ModelArchivePaths.rawArchive(ModelArchivePaths.MODELS, archive), raw, writeMarker = false)) return false
+        // The archive is on the phone now: unpacking, not fetching. A damaged
+        // unpack still falls through to the download, which reports NETWORK.
+        onSource(InstallSource.LOCAL)
         return try {
             target.deleteRecursively()
             target.mkdirs()

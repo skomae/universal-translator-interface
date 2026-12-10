@@ -11,6 +11,7 @@ import android.speech.tts.UtteranceProgressListener
 import androidx.core.content.edit
 import com.voicepad.app.BuildConfig
 import com.voicepad.app.DebugLog
+import com.voicepad.app.transcription.InstallSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,7 +47,8 @@ import kotlin.coroutines.resume
 class SpeechOutput(private val context: Context) {
     sealed interface VoiceStatus {
         data object NotDownloaded : VoiceStatus
-        data class Downloading(val progress: Double) : VoiceStatus
+        /** [source] says whether the files are already on the phone or being fetched, so the UI can be worded "installing" vs "downloading". Defaults to the network. */
+        data class Downloading(val progress: Double, val source: InstallSource = InstallSource.NETWORK) : VoiceStatus
         data object Ready : VoiceStatus
         data class Failed(val message: String) : VoiceStatus
     }
@@ -282,20 +284,38 @@ class SpeechOutput(private val context: Context) {
         return null // the phone's voice speaks until the download is done
     }
 
-    /** Downloads a local voice (also offered in settings). */
+    /** Downloads (or unpacks a bundled copy of) a local voice; also offered in settings. */
     fun download(voice: LocalVoice) {
         if (files.isInstalled(voice) || downloads[voice]?.isActive == true) return
         downloads[voice] = scope.launch {
-            setVoice(voice, VoiceStatus.Downloading(0.0))
-            try {
-                var last = -1
-                files.install(voice) { p ->
-                    val percent = (p * 100).toInt()
-                    if (percent != last) {
-                        last = percent
-                        scope.launch { setVoice(voice, VoiceStatus.Downloading(p)) }
-                    }
+            var progress = 0.0
+            var last = -1
+            var source = InstallSource.NETWORK
+            fun show() {
+                val percent = (progress * 100).toInt()
+                if (percent != last) {
+                    last = percent
+                    val p = progress
+                    val s = source
+                    scope.launch { setVoice(voice, VoiceStatus.Downloading(p, s)) }
                 }
+            }
+            setVoice(voice, VoiceStatus.Downloading(0.0, source))
+            try {
+                files.install(
+                    voice,
+                    // A bundled voice reports no progress of its own: the source
+                    // callback re-words the line the moment unpacking begins.
+                    onSource = {
+                        source = it
+                        last = Int.MIN_VALUE
+                        show()
+                    },
+                    progress = { p ->
+                        progress = p
+                        show()
+                    },
+                )
                 setVoice(voice, VoiceStatus.Ready)
             } catch (e: CancellationException) {
                 throw e

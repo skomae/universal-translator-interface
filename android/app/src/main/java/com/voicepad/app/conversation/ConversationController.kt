@@ -26,6 +26,7 @@ import com.voicepad.app.transcription.ChunkPlanner.Span
 import com.voicepad.app.transcription.CapabilityDetector
 import com.voicepad.app.transcription.CapabilityTier
 import com.voicepad.app.transcription.EnglishTranslator
+import com.voicepad.app.transcription.InstallSource
 import com.voicepad.app.transcription.LanguageTags
 import com.voicepad.app.transcription.TranslationEngine
 import com.voicepad.app.transcription.EngineChoice
@@ -121,8 +122,14 @@ class ConversationController(
 
     sealed interface Readiness {
         data object Off : Readiness
-        /** [progress] 0..1 while downloading, null while loading. */
-        data class Preparing(val progress: Double? = null) : Readiness
+        /**
+         * [progress] 0..1 while installing, null while loading. [source] says
+         * whether the files are already on the phone or being fetched, so the
+         * UI can be worded "installing" vs "downloading"; it defaults to the
+         * network. Translation packs are always downloaded, so they keep the
+         * default.
+         */
+        data class Preparing(val progress: Double? = null, val source: InstallSource = InstallSource.NETWORK) : Readiness
         data object Ready : Readiness
         data class Failed(val message: String) : Readiness
     }
@@ -1598,14 +1605,27 @@ class ConversationController(
         if (heldBack(CrashGuard.Risky.VOICE_ID)) return
         embedderJob = scope.launch {
             val downloading = !SpeakerEmbedder.isInstalled(context)
-            _state.update { it.copy(voiceModel = Readiness.Preparing(if (downloading) 0.0 else null)) }
+            var progress: Double? = if (downloading) 0.0 else null
+            var source = InstallSource.NETWORK
+            _state.update { it.copy(voiceModel = Readiness.Preparing(progress, source)) }
             try {
                 var lastPercent = -1
-                embedder = SpeakerEmbedder.load(context) { p ->
+                embedder = SpeakerEmbedder.load(
+                    context,
+                    // A model restored from the folder reports no progress: the
+                    // source callback re-words the line by itself.
+                    onSource = { s ->
+                        source = s
+                        val p = progress
+                        _state.update { it.copy(voiceModel = Readiness.Preparing(p, source)) }
+                    },
+                ) { p ->
+                    progress = p
                     val percent = (p * 100).toInt()
                     if (percent != lastPercent) {
                         lastPercent = percent
-                        scope.launch { _state.update { it.copy(voiceModel = Readiness.Preparing(p)) } }
+                        val s = source
+                        scope.launch { _state.update { it.copy(voiceModel = Readiness.Preparing(p, s)) } }
                     }
                 }
                 _state.update { it.copy(voiceModel = Readiness.Ready) }

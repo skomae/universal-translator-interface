@@ -5,6 +5,7 @@ import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractor
 import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractorConfig
 import com.voicepad.app.CrashGuard
 import com.voicepad.app.audio.AudioRecorder
+import com.voicepad.app.transcription.InstallSource
 import com.voicepad.app.transcription.ModelFolder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -49,13 +50,24 @@ class SpeakerEmbedder private constructor(private val extractor: SpeakerEmbeddin
 
         fun isInstalled(context: Context) = file(context).exists()
 
-        /** Downloads the model if needed, then loads it. [progress] reports 0..1. */
-        suspend fun load(context: Context, progress: (Double) -> Unit): SpeakerEmbedder {
+        /**
+         * Installs the model if needed, then loads it. [progress] reports 0..1.
+         * [onSource] says whether the model comes from the user's model folder
+         * ([InstallSource.LOCAL]) or is being downloaded
+         * ([InstallSource.NETWORK]), so the UI can be worded "installing"
+         * instead of "downloading"; a caller that never hears it should assume
+         * the network. [onSource] comes before [progress] so the
+         * trailing-lambda call style keeps binding to the progress callback.
+         */
+        suspend fun load(context: Context, onSource: (InstallSource) -> Unit = {}, progress: (Double) -> Unit): SpeakerEmbedder {
             val target = file(context)
             if (!target.exists()) {
                 val folder = ModelFolder.get(context)
                 val restored = withContext(Dispatchers.IO) { folder.restore("models/speaker/${target.name}", target) }
-                if (!restored) {
+                if (restored) {
+                    onSource(InstallSource.LOCAL)
+                } else {
+                    onSource(InstallSource.NETWORK)
                     download(target, progress)
                     folder.saveLater("models/speaker/${target.name}", target)
                 }

@@ -79,19 +79,22 @@
     <string name="cd_say_it">Say it</string>
 
     <string name="notice_speech_downloading">Can\'t translate yet — speech model downloading</string>
+    <string name="notice_speech_installing">Can\'t translate yet — speech model installing</string>
     <string name="notice_translation_downloading">Can\'t translate yet — translation pack downloading</string>
     <string name="notice_progress_suffix"> — %1$d%%</string>
-    <string name="notice_download_body">Translation starts automatically the moment it finishes. One-time download — after this, %1$s never needs Wi-Fi or internet again.</string>
+    <string name="notice_download_body">Translation starts automatically the moment it finishes. One-time setup — after this, %1$s never needs Wi-Fi or internet again.</string>
     <string name="status_loading_speech_model">Loading speech model…</string>
     <string name="status_speech_model_failed">Speech model failed: %1$s</string>
     <string name="status_engine_missing">%1$s doesn\'t understand %2$s.</string>
     <string name="status_engine_missing_hint"> %1$s is a %2$s download.</string>
     <string name="status_translation_unavailable">Translation unavailable: %1$s</string>
     <string name="status_voice_model_downloading">Downloading voice model to tell speakers apart… %1$d%%</string>
+    <string name="status_voice_model_installing">Installing voice model to tell speakers apart… %1$d%%</string>
     <string name="status_loading_voice_model">Loading voice model…</string>
     <string name="status_voice_model_failed">Can\'t tell voices apart: %1$s</string>
     <string name="status_channels_identical">Your mic\'s channels carry the same sound, so speakers are told apart by voice instead.</string>
     <string name="status_voice_downloading">Downloading %1$s voice… %2$d%% (the phone\'s voice speaks meanwhile)</string>
+    <string name="status_voice_installing">Installing %1$s voice… %2$d%% (the phone\'s voice speaks meanwhile)</string>
     <string name="status_glasses_scanning">Looking for G1 glasses…</string>
     <string name="status_glasses_connecting">Connecting to %1$s…</string>
     <string name="status_glasses_not_found">No G1 glasses found: turn them on, and quit the Even Realities app.</string>

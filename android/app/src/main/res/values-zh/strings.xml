@@ -80,19 +80,22 @@
     <string name="cd_say_it">朗读</string>
 
     <string name="notice_speech_downloading">暂时无法翻译——语音模型正在下载</string>
+    <string name="notice_speech_installing">暂时无法翻译——语音模型正在安装</string>
     <string name="notice_translation_downloading">暂时无法翻译——翻译包正在下载</string>
     <string name="notice_progress_suffix"> — %1$d%%</string>
-    <string name="notice_download_body">下载一完成就会自动开始翻译。只需下载一次——此后 %1$s 再也不需要 Wi-Fi 或网络。</string>
+    <string name="notice_download_body">一完成就会自动开始翻译。只需这一次——此后 %1$s 再也不需要 Wi-Fi 或网络。</string>
     <string name="status_loading_speech_model">正在加载语音模型…</string>
     <string name="status_speech_model_failed">语音模型出错：%1$s</string>
     <string name="status_engine_missing">%1$s 听不懂 %2$s。</string>
     <string name="status_engine_missing_hint"> %1$s 是 %2$s 的下载。</string>
     <string name="status_translation_unavailable">翻译不可用：%1$s</string>
     <string name="status_voice_model_downloading">正在下载声纹模型以区分说话人… %1$d%%</string>
+    <string name="status_voice_model_installing">正在安装声纹模型以区分说话人… %1$d%%</string>
     <string name="status_loading_voice_model">正在加载声纹模型…</string>
     <string name="status_voice_model_failed">无法区分声音：%1$s</string>
     <string name="status_channels_identical">麦克风的各声道收到相同的声音，因此改为按声音区分说话人。</string>
     <string name="status_voice_downloading">正在下载 %1$s 语音… %2$d%%（期间改用手机自带的语音）</string>
+    <string name="status_voice_installing">正在安装 %1$s 语音… %2$d%%（期间改用手机自带的语音）</string>
     <string name="status_glasses_scanning">正在搜索 G1 眼镜…</string>
     <string name="status_glasses_connecting">正在连接 %1$s…</string>
     <string name="status_glasses_not_found">未找到 G1 眼镜：请打开眼镜，并退出 Even Realities 应用。</string>

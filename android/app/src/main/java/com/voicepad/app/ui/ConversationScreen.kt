@@ -136,6 +136,7 @@ import com.voicepad.app.glasses.GlassesScope
 import com.voicepad.app.glasses.GlassesScreen
 import com.voicepad.app.glasses.GlassesStatus
 import com.voicepad.app.transcription.DeviceRomanizer
+import com.voicepad.app.transcription.InstallSource
 import com.voicepad.app.transcription.ModelArchivePaths
 import com.voicepad.app.transcription.ModelFolder
 import com.voicepad.app.transcription.TranslationEngine
@@ -1152,7 +1153,13 @@ private fun StatusLines(
             is EngineStatus.Loading -> add {
                 if (s.downloading) {
                     DownloadNotice(
-                        title = stringResource(R.string.notice_speech_downloading),
+                        // The release APK bundles the models: unpacking one is
+                        // not a download, and saying so avoids scaring people
+                        // with a size that isn't crossing the network.
+                        title = stringResource(
+                            if (s.source == InstallSource.LOCAL) R.string.notice_speech_installing
+                            else R.string.notice_speech_downloading,
+                        ),
                         progress = s.progress,
                         language = LanguageNames.english(settings.theirLanguage),
                     )
@@ -1215,8 +1222,13 @@ private fun StatusLines(
             when (val v = state.voiceModel) {
                 is Readiness.Preparing -> add {
                     StatusText(
-                        v.progress?.let { stringResource(R.string.status_voice_model_downloading, (it * 100).toInt()) }
-                            ?: stringResource(R.string.status_loading_voice_model),
+                        v.progress?.let {
+                            stringResource(
+                                if (v.source == InstallSource.LOCAL) R.string.status_voice_model_installing
+                                else R.string.status_voice_model_downloading,
+                                (it * 100).toInt(),
+                            )
+                        } ?: stringResource(R.string.status_loading_voice_model),
                     )
                 }
                 is Readiness.Failed -> add {
@@ -1240,7 +1252,12 @@ private fun StatusLines(
                 if (status is SpeechOutput.VoiceStatus.Downloading) {
                     add {
                         StatusText(
-                            stringResource(R.string.status_voice_downloading, voice.displayName, (status.progress * 100).toInt()),
+                            stringResource(
+                                if (status.source == InstallSource.LOCAL) R.string.status_voice_installing
+                                else R.string.status_voice_downloading,
+                                voice.displayName,
+                                (status.progress * 100).toInt(),
+                            ),
                         )
                     }
                 }
