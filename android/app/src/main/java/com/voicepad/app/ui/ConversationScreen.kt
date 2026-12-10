@@ -119,6 +119,7 @@ import com.voicepad.app.BuildConfig
 import com.voicepad.app.R
 import com.voicepad.app.TranslatorHost
 import com.voicepad.app.TranslatorHost.EngineStatus
+import com.voicepad.app.WidgetMode
 import com.voicepad.app.conversation.ConversationController
 import com.voicepad.app.conversation.ConversationController.Readiness
 import com.voicepad.app.conversation.ConversationLayout
@@ -1593,6 +1594,11 @@ private fun ConversationSettingsSheet(
             )
             // endregion
 
+            // region Floating widget
+            SectionTitle(stringResource(R.string.settings_section_widget))
+            WidgetSection(conversation, settings, muted)
+            // endregion
+
             // region Storage
             SectionTitle(stringResource(R.string.settings_section_storage))
             HistoryRowInSettings(onOpenHistory)
@@ -1905,6 +1911,48 @@ private fun layoutHint(layout: ConversationLayout): Int = when (layout) {
     ConversationLayout.FACE_TO_FACE_SIDEWAYS -> R.string.layout_face_to_face_sideways_hint
     ConversationLayout.SIDE_BY_SIDE -> R.string.layout_side_by_side_hint
     ConversationLayout.TRANSCRIPT -> R.string.layout_transcript_hint
+}
+
+/** The capsule drawn over other apps: when it shows, and whether Chinese gets pinyin. */
+@Composable
+private fun WidgetSection(
+    conversation: ConversationController,
+    settings: ConversationController.Settings,
+    muted: androidx.compose.ui.graphics.Color,
+) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        WidgetMode.entries.forEach { mode ->
+            FilterChip(
+                selected = settings.widgetMode == mode,
+                onClick = { conversation.setWidgetMode(mode) },
+                label = { Text(stringResource(widgetModeLabel(mode))) },
+            )
+        }
+    }
+    Text(
+        stringResource(widgetModeHint(settings.widgetMode)),
+        style = MaterialTheme.typography.bodySmall, color = muted,
+    )
+    ToggleRow(
+        title = stringResource(R.string.settings_widget_pinyin),
+        subtitle = stringResource(R.string.settings_widget_pinyin_hint),
+        checked = settings.widgetPinyin,
+        onChange = conversation::setWidgetPinyin,
+    )
+}
+
+@StringRes
+private fun widgetModeLabel(mode: WidgetMode): Int = when (mode) {
+    WidgetMode.OFF -> R.string.widget_mode_off
+    WidgetMode.WHILE_TRANSLATING -> R.string.widget_mode_while
+    WidgetMode.ALWAYS -> R.string.widget_mode_always
+}
+
+@StringRes
+private fun widgetModeHint(mode: WidgetMode): Int = when (mode) {
+    WidgetMode.OFF -> R.string.widget_mode_off_hint
+    WidgetMode.WHILE_TRANSLATING -> R.string.widget_mode_while_hint
+    WidgetMode.ALWAYS -> R.string.widget_mode_always_hint
 }
 
 @Composable

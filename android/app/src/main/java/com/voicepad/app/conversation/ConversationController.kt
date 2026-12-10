@@ -2,8 +2,10 @@ package com.voicepad.app.conversation
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaRecorder
+import android.net.Uri
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
@@ -11,6 +13,8 @@ import com.voicepad.app.BuildConfig
 import com.voicepad.app.CrashGuard
 import com.voicepad.app.CrashLog
 import com.voicepad.app.TranslatorHost
+import com.voicepad.app.TypingBubble
+import com.voicepad.app.WidgetMode
 import com.voicepad.app.audio.AudioRecorder
 import com.voicepad.app.data.Backlog
 import com.voicepad.app.data.Note
@@ -116,6 +120,10 @@ class ConversationController(
         val glassesScope: GlassesScope = GlassesScope.THEM,
         /** FULL runs the large speech models; LITE drops to SenseVoice for weak hardware. */
         val capabilityTier: CapabilityTier = CapabilityTier.FULL,
+        /** Whether the floating capsule is drawn over other apps: off, while translating, or always. */
+        val widgetMode: WidgetMode = WidgetMode.OFF,
+        /** Annotate the widget's Chinese characters with inline pinyin, e.g. 汉hàn. */
+        val widgetPinyin: Boolean = true,
     ) {
         val pair: Pair<String, String> get() = myLanguage to theirLanguage
     }
@@ -274,6 +282,9 @@ class ConversationController(
         glasses = prefs.getBoolean("glasses", false),
         glassesScope = prefs.getString("glassesScope", null)?.let { runCatching { GlassesScope.valueOf(it) }.getOrNull() }
             ?: GlassesScope.THEM,
+        widgetMode = prefs.getString("widgetMode", null)?.let { runCatching { WidgetMode.valueOf(it) }.getOrNull() }
+            ?: WidgetMode.OFF,
+        widgetPinyin = prefs.getBoolean("widgetPinyin", true),
         capabilityTier = CapabilityDetector.current(context),
     )
 
@@ -294,6 +305,8 @@ class ConversationController(
         putBoolean("forceAnimations", s.forceAnimations)
         putBoolean("glasses", s.glasses)
         putString("glassesScope", s.glassesScope.name)
+        putString("widgetMode", s.widgetMode.name)
+        putBoolean("widgetPinyin", s.widgetPinyin)
     }
 
     private fun changeSettings(transform: (Settings) -> Settings): Settings {
@@ -505,6 +518,12 @@ class ConversationController(
     fun clearTurns() {
         heldTurnId = null
         _state.update { it.copy(turns = emptyList(), live = null, hold = null) }
+        // A cleared history means no translation to carry to the next turn,
+        // and nothing left for the capsule to keep showing.
+        lastTranslation = null
+        lastTranslationLanguage = null
+        widgetText = null
+        widgetTranslation = null
     }
 
     /**
@@ -570,6 +589,114 @@ class ConversationController(
                 ),
             )
         }
+    }
+
+    // endregion
+
+    // region Floating widget
+
+    /** The loop pushing live state into the bubble while it's shown; null when hidden. */
+    private var bubbleJob: Job? = null
+
+    /**
+     * The last utterance the capsule showed, kept across brief silences,
+     * pauses and turn commits so a glance between sentences still reads;
+     * cleared by clearTurns(), close() and a new listening session.
+     */
+    private var widgetText: String? = null
+    private var widgetTranslation: String? = null
+
+    /** Off, while translating, or always: whether the capsule floats over other apps. */
+    fun setWidgetMode(mode: WidgetMode) {
+        changeSettings { it.copy(widgetMode = mode) }
+        if (mode != WidgetMode.OFF && !android.provider.Settings.canDrawOverlays(context)) {
+            // The widget draws over other apps; ask for that the first time it's needed.
+            requestOverlayPermission()
+        }
+        syncWidget()
+    }
+
+    /** Show pinyin in the widget next to the Chinese characters, e.g. 汉hàn. */
+    fun setWidgetPinyin(enabled: Boolean) {
+        changeSettings { it.copy(widgetPinyin = enabled) }
+    }
+
+    private fun widgetWanted(): Boolean = when (settings.widgetMode) {
+        WidgetMode.OFF -> false
+        WidgetMode.ALWAYS -> true
+        WidgetMode.WHILE_TRANSLATING -> _state.value.listening
+    }
+
+    /** Opens the system screen for "Display over other apps", so the bubble can float. */
+    private fun requestOverlayPermission() {
+        runCatching {
+            val intent = Intent(
+                android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:${context.packageName}"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        }
+    }
+
+    /** Shows the bubble when it's wanted and allowed, hides it otherwise. */
+    private fun syncWidget() {
+        if (widgetWanted() && android.provider.Settings.canDrawOverlays(context)) showWidget() else hideWidget()
+    }
+
+    private fun showWidget() {
+        if (!widgetWanted()) return
+        if (!android.provider.Settings.canDrawOverlays(context)) return
+        TypingBubble.show(
+            context,
+            onPause = ::stopListening,
+            onOpen = {
+                TypingBubble.openApp()
+                resumeConversation()
+            },
+        )
+        if (bubbleJob?.isActive == true) return
+        bubbleJob = scope.launch {
+            while (isActive) {
+                val s = _state.value
+                val live = s.live
+                if (live != null && live.text.isNotBlank()) {
+                    // A live utterance: the capsule follows it. Its translation
+                    // may still be in flight — the turn carries the carried-over
+                    // one, which is better than a blank line.
+                    widgetText = live.text
+                    widgetTranslation = live.translation
+                }
+                // No live utterance (a silence, a pause, a commit): the capsule
+                // keeps the last one instead of going blank.
+                TypingBubble.update(
+                    translating = s.listening,
+                    text = widgetText ?: "",
+                    translation = widgetTranslation,
+                    pinyin = settings.widgetPinyin,
+                    level = channelLevels.maxOrNull() ?: 0f,
+                    noAudio = recorder.captureError != null,
+                )
+                delay(100)
+            }
+        }
+    }
+
+    private fun hideWidget() {
+        bubbleJob?.cancel()
+        bubbleJob = null
+        TypingBubble.hide()
+    }
+
+    /**
+     * The user tapped the capsule: bring the conversation back — open it when
+     * it's closed, resume listening when it's paused. A no-op while translating.
+     * open() alone is not enough: it ignores the call while the conversation is
+     * already visible, and onAppStarted only resumes a conversation that was
+     * paused by going to the background.
+     */
+    private fun resumeConversation() {
+        if (!_state.value.visible) open()
+        else if (!_state.value.listening) startListening()
     }
 
     // endregion
@@ -728,6 +855,12 @@ class ConversationController(
         releaseHeld()
         glasses.stop()
         host.leaveConversation()
+        // Closing ends the conversation: nothing left to carry or to show.
+        lastTranslation = null
+        lastTranslationLanguage = null
+        widgetText = null
+        widgetTranslation = null
+        syncWidget()
     }
 
     /**
@@ -759,6 +892,9 @@ class ConversationController(
     }
 
     fun onAppStarted() {
+        // Returning from the system's "Display over other apps" screen: the
+        // permission may have just been granted, so re-check the capsule.
+        syncWidget()
         if (!_state.value.visible) return
         if (pausedInBackground) {
             pausedInBackground = false
@@ -813,6 +949,13 @@ class ConversationController(
     private var nextTurnId = 1L
     private val translationJobs = mutableMapOf<Long, Job>()
     private var liveTranslateJob: Job? = null
+    /**
+     * The latest translation completed this session, carried to new turns in
+     * the same language until a better one arrives, so the capsule never goes
+     * blank between sentences. Reset by clearTurns() and close().
+     */
+    private var lastTranslation: String? = null
+    private var lastTranslationLanguage: String? = null
     /** The turn held open for a thinking pause, if any. */
     private var heldTurnId: Long? = null
     private var separationTotal = 0f
@@ -854,6 +997,9 @@ class ConversationController(
                 }
             }
         }
+        // The capsule (Always mode) comes back with the app; permission is
+        // only ever asked for from setWidgetMode, never here.
+        syncWidget()
     }
 
     private fun isEcho(span: Span): Boolean {
@@ -898,6 +1044,7 @@ class ConversationController(
             return
         }
         _state.update { it.copy(listening = true) }
+        syncWidget()
         startBackgroundService()
         val previous = finishingJob
         scope.launch {
@@ -977,6 +1124,10 @@ class ConversationController(
         muted.clear()
         mutedFrom = if (speech.state.value.playing) 0 else null
         _state.update { it.copy(recordingChannels = got, channelsIdentical = false, live = null, behindSeconds = 0) }
+        // A new conversation starts the capsule fresh; the carried-over
+        // translation stays — it's still the best for these languages.
+        widgetText = null
+        widgetTranslation = null
         loopJob = scope.launch {
             // A loop of its own, never the one below: that one waits on the
             // model, so a stalled call would freeze the very number meant to
@@ -1010,6 +1161,7 @@ class ConversationController(
     fun stopListening() {
         if (!_state.value.listening) return
         _state.update { it.copy(listening = false, live = null, hearing = false, working = false, behindSeconds = 0) }
+        syncWidget()
         stopBackgroundService()
         liveTranslateJob?.cancel()
         val s = session
@@ -1430,8 +1582,11 @@ class ConversationController(
         val live = Turn(
             id = -1, session = s.number, speaker = speaker, language = language, text = text,
             target = if (mode == ConversationMode.UNIVERSAL) UniversalPipeline.TARGET else ConversationLanguages.target(pair, language),
-            // Keep showing the previous translation until the new one arrives.
-            translation = if (alreadyEnglish) null else old?.translation?.takeIf { old.language == language },
+            // Keep showing the previous translation until the new one arrives —
+            // the last live turn's, else the latest completed one for this language.
+            translation = if (alreadyEnglish) null
+                else old?.translation?.takeIf { old.language == language }
+                    ?: lastTranslation?.takeIf { lastTranslationLanguage == language },
             untranslatable = !alreadyEnglish && !translator.canTranslate(language),
             romanization = translator.romanize(language, text), start = from, end = now,
         )
@@ -1442,6 +1597,10 @@ class ConversationController(
                 delay(200) // let quick changes settle
                 if (mode == ConversationMode.UNIVERSAL) {
                     val translated = runCatching { translator.translate(text, live.language) }.getOrNull() ?: return@launch
+                    // Record the carryover before the text-change guard: even if
+                    // newer speech arrived, this is still the best for the language.
+                    lastTranslation = translated.english
+                    lastTranslationLanguage = live.language
                     _state.update { st ->
                         val current = st.live
                         if (current?.text == text) {
@@ -1450,6 +1609,8 @@ class ConversationController(
                     }
                 } else {
                     val translated = runCatching { translator.translate(text, live.language, live.target) }.getOrNull() ?: return@launch
+                    lastTranslation = translated
+                    lastTranslationLanguage = live.language
                     _state.update { st ->
                         val current = st.live
                         if (current?.text == text) st.copy(live = current.copy(translation = translated)) else st
@@ -1523,6 +1684,20 @@ class ConversationController(
                         onFailure = { t.copy(translationFailed = true, pending = false) },
                     )
                 })
+            }
+            val tr = outcome.getOrNull()
+            if (tr != null && tr.text != null) {
+                // Record the carryover: even if newer speech arrived, this is
+                // still the best translation for the language.
+                lastTranslation = tr.text
+                lastTranslationLanguage = if (universal) tr.language ?: turn.language else turn.language
+                // Land the finished translation on the capsule when this turn is
+                // still the latest and nothing is live.
+                val latest = _state.value.turns.lastOrNull()
+                if (_state.value.live == null && latest != null && latest.id == id && latest.text == source) {
+                    widgetText = latest.text
+                    widgetTranslation = tr.text
+                }
             }
             outcome.exceptionOrNull()?.let { showMessage("Translation failed: ${it.message ?: it}") }
         }

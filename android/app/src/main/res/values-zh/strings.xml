@@ -226,6 +226,20 @@
     <string name="settings_force_animations_hint_on">手机的动画已开启，舞台本来就会动。打开此项也一样显示。</string>
     <string name="settings_force_animations_hint_off">手机动画现在是关闭的（通常是省电模式），所以光晕、翻译过程中的闪烁文字和思考小点都被关掉了。打开此项仍然显示。</string>
 
+    <string name="settings_section_widget">悬浮窗</string>
+    <string name="widget_mode_off">关闭</string>
+    <string name="widget_mode_while">翻译时</string>
+    <string name="widget_mode_always">始终</string>
+    <string name="widget_mode_off_hint">不在其他应用上显示悬浮窗。</string>
+    <string name="widget_mode_while_hint">只有在对话翻译时，悬浮窗才显示在其他应用上。</string>
+    <string name="widget_mode_always_hint">一个小小的悬浮窗始终显示在其他应用上。</string>
+    <string name="settings_widget_pinyin">悬浮窗中显示拼音</string>
+    <string name="settings_widget_pinyin_hint">在汉字旁边标出读音，例如 汉hàn</string>
+    <string name="widget_tap_to_translate">点按开始翻译</string>
+    <string name="widget_no_audio">没有声音</string>
+    <string name="cd_drag_to_move">拖动以移动</string>
+    <string name="cd_pause_translating">暂停翻译</string>
+
     <string name="settings_history_title">对话历史</string>
     <string name="settings_retention_title">保留对话</string>
     <string name="retention_off">关闭</string>
