@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -275,6 +276,8 @@ private fun IdleBubble() {
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.clickable { TypingBubble.open() },
         ) {
+            TranslateMark()
+            Spacer(Modifier.width(4.dp))
             Icon(
                 Icons.Default.Mic,
                 contentDescription = null,
@@ -363,6 +366,8 @@ private fun CompactBubble(level: Float, noAudio: Boolean) {
                 }
             },
         ) {
+            TranslateMark()
+            Spacer(Modifier.width(4.dp))
             MicIcon(noAudio)
             Spacer(Modifier.width(4.dp))
             Waveform(level)
@@ -409,6 +414,8 @@ private fun DragStrip(level: Float, noAudio: Boolean) {
             modifier = Modifier.size(20.dp),
         )
         Spacer(Modifier.width(6.dp))
+        TranslateMark()
+        Spacer(Modifier.width(4.dp))
         MicIcon(noAudio)
         Spacer(Modifier.width(4.dp))
         Waveform(level)
@@ -417,6 +424,17 @@ private fun DragStrip(level: Float, noAudio: Boolean) {
             Text(stringResource(R.string.widget_no_audio), style = MaterialTheme.typography.labelSmall, color = Color(0xFFFFC107))
         }
     }
+}
+
+/** The capsule's identity mark: this widget translates. */
+@Composable
+private fun TranslateMark() {
+    Icon(
+        Icons.Default.Translate,
+        contentDescription = null,
+        tint = Color.White.copy(alpha = 0.8f),
+        modifier = Modifier.size(16.dp),
+    )
 }
 
 /** The microphone indicator: red while listening, amber when no audio is arriving. */
