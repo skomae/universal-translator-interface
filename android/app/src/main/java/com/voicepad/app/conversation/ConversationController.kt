@@ -2,8 +2,10 @@ package com.voicepad.app.conversation
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaRecorder
+import android.net.Uri
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
@@ -11,6 +13,8 @@ import com.voicepad.app.BuildConfig
 import com.voicepad.app.CrashGuard
 import com.voicepad.app.CrashLog
 import com.voicepad.app.TranslatorHost
+import com.voicepad.app.TypingBubble
+import com.voicepad.app.WidgetMode
 import com.voicepad.app.audio.AudioRecorder
 import com.voicepad.app.data.Backlog
 import com.voicepad.app.data.Note
@@ -115,6 +119,10 @@ class ConversationController(
         val glassesScope: GlassesScope = GlassesScope.THEM,
         /** FULL runs the large speech models; LITE drops to SenseVoice for weak hardware. */
         val capabilityTier: CapabilityTier = CapabilityTier.FULL,
+        /** Whether the floating capsule is drawn over other apps: off, while translating, or always. */
+        val widgetMode: WidgetMode = WidgetMode.OFF,
+        /** Annotate the widget's Chinese characters with inline pinyin, e.g. 汉hàn. */
+        val widgetPinyin: Boolean = true,
     ) {
         val pair: Pair<String, String> get() = myLanguage to theirLanguage
     }
@@ -267,6 +275,9 @@ class ConversationController(
         glasses = prefs.getBoolean("glasses", false),
         glassesScope = prefs.getString("glassesScope", null)?.let { runCatching { GlassesScope.valueOf(it) }.getOrNull() }
             ?: GlassesScope.THEM,
+        widgetMode = prefs.getString("widgetMode", null)?.let { runCatching { WidgetMode.valueOf(it) }.getOrNull() }
+            ?: WidgetMode.OFF,
+        widgetPinyin = prefs.getBoolean("widgetPinyin", true),
         capabilityTier = CapabilityDetector.current(context),
     )
 
@@ -287,6 +298,8 @@ class ConversationController(
         putBoolean("forceAnimations", s.forceAnimations)
         putBoolean("glasses", s.glasses)
         putString("glassesScope", s.glassesScope.name)
+        putString("widgetMode", s.widgetMode.name)
+        putBoolean("widgetPinyin", s.widgetPinyin)
     }
 
     private fun changeSettings(transform: (Settings) -> Settings): Settings {
@@ -567,6 +580,81 @@ class ConversationController(
 
     // endregion
 
+    // region Floating widget
+
+    /** The loop pushing live state into the bubble while it's shown; null when hidden. */
+    private var bubbleJob: Job? = null
+
+    /** Off, while translating, or always: whether the capsule floats over other apps. */
+    fun setWidgetMode(mode: WidgetMode) {
+        changeSettings { it.copy(widgetMode = mode) }
+        if (mode != WidgetMode.OFF && !android.provider.Settings.canDrawOverlays(context)) {
+            // The widget draws over other apps; ask for that the first time it's needed.
+            requestOverlayPermission()
+        }
+        syncWidget()
+    }
+
+    /** Show pinyin in the widget next to the Chinese characters, e.g. 汉hàn. */
+    fun setWidgetPinyin(enabled: Boolean) {
+        changeSettings { it.copy(widgetPinyin = enabled) }
+    }
+
+    private fun widgetWanted(): Boolean = when (settings.widgetMode) {
+        WidgetMode.OFF -> false
+        WidgetMode.ALWAYS -> true
+        WidgetMode.WHILE_TRANSLATING -> _state.value.listening
+    }
+
+    /** Opens the system screen for "Display over other apps", so the bubble can float. */
+    private fun requestOverlayPermission() {
+        runCatching {
+            val intent = Intent(
+                android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:${context.packageName}"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        }
+    }
+
+    /** Shows the bubble when it's wanted and allowed, hides it otherwise. */
+    private fun syncWidget() {
+        if (widgetWanted() && android.provider.Settings.canDrawOverlays(context)) showWidget() else hideWidget()
+    }
+
+    private fun showWidget() {
+        if (!widgetWanted()) return
+        if (!android.provider.Settings.canDrawOverlays(context)) return
+        TypingBubble.show(
+            context,
+            onPause = ::stopListening,
+            onOpen = { TypingBubble.openApp() },
+        )
+        if (bubbleJob?.isActive == true) return
+        bubbleJob = scope.launch {
+            while (isActive) {
+                val s = _state.value
+                TypingBubble.update(
+                    translating = s.listening,
+                    text = s.live?.text ?: "",
+                    translation = s.live?.translation,
+                    pinyin = settings.widgetPinyin,
+                    level = channelLevels.maxOrNull() ?: 0f,
+                    noAudio = recorder.captureError != null,
+                )
+                delay(100)
+            }
+        }
+    }
+
+    private fun hideWidget() {
+        bubbleJob?.cancel()
+        bubbleJob = null
+        TypingBubble.hide()
+    }
+
+    // endregion
+
     // region Audio tests
 
     /**
@@ -721,6 +809,7 @@ class ConversationController(
         releaseHeld()
         glasses.stop()
         host.leaveConversation()
+        syncWidget()
     }
 
     /**
@@ -752,6 +841,9 @@ class ConversationController(
     }
 
     fun onAppStarted() {
+        // Returning from the system's "Display over other apps" screen: the
+        // permission may have just been granted, so re-check the capsule.
+        syncWidget()
         if (!_state.value.visible) return
         if (pausedInBackground) {
             pausedInBackground = false
@@ -847,6 +939,9 @@ class ConversationController(
                 }
             }
         }
+        // The capsule (Always mode) comes back with the app; permission is
+        // only ever asked for from setWidgetMode, never here.
+        syncWidget()
     }
 
     private fun isEcho(span: Span): Boolean {
@@ -891,6 +986,7 @@ class ConversationController(
             return
         }
         _state.update { it.copy(listening = true) }
+        syncWidget()
         startBackgroundService()
         val previous = finishingJob
         scope.launch {
@@ -1003,6 +1099,7 @@ class ConversationController(
     fun stopListening() {
         if (!_state.value.listening) return
         _state.update { it.copy(listening = false, live = null, hearing = false, working = false, behindSeconds = 0) }
+        syncWidget()
         stopBackgroundService()
         liveTranslateJob?.cancel()
         val s = session

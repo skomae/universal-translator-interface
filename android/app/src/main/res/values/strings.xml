@@ -222,6 +222,20 @@
     <string name="settings_force_animations_hint_on">The phone\'s animations are on, so the stage animates already. Turn this on to show them anyway.</string>
     <string name="settings_force_animations_hint_off">The phone\'s animations are off right now (often power saving), so the glow, the flickering text while a translation is on its way and the thinking dots are switched off. Turn this on to show them anyway.</string>
 
+    <string name="settings_section_widget">Floating widget</string>
+    <string name="widget_mode_off">Off</string>
+    <string name="widget_mode_while">While translating</string>
+    <string name="widget_mode_always">Always</string>
+    <string name="widget_mode_off_hint">No capsule over other apps.</string>
+    <string name="widget_mode_while_hint">The capsule floats over other apps only while a conversation is translating.</string>
+    <string name="widget_mode_always_hint">A small capsule floats over other apps all the time.</string>
+    <string name="settings_widget_pinyin">Pinyin in the widget</string>
+    <string name="settings_widget_pinyin_hint">Show readings next to the Chinese characters, e.g. 汉hàn</string>
+    <string name="widget_tap_to_translate">Tap to translate</string>
+    <string name="widget_no_audio">No audio</string>
+    <string name="cd_drag_to_move">Drag to move</string>
+    <string name="cd_pause_translating">Pause translating</string>
+
     <string name="settings_history_title">Conversation history</string>
     <string name="settings_retention_title">Keep conversations</string>
     <string name="retention_off">Off</string>
