@@ -511,6 +511,12 @@ class ConversationController(
     fun clearTurns() {
         heldTurnId = null
         _state.update { it.copy(turns = emptyList(), live = null, hold = null) }
+        // A cleared history means no translation to carry to the next turn,
+        // and nothing left for the capsule to keep showing.
+        lastTranslation = null
+        lastTranslationLanguage = null
+        widgetText = null
+        widgetTranslation = null
     }
 
     /**
@@ -585,6 +591,14 @@ class ConversationController(
     /** The loop pushing live state into the bubble while it's shown; null when hidden. */
     private var bubbleJob: Job? = null
 
+    /**
+     * The last utterance the capsule showed, kept across brief silences,
+     * pauses and turn commits so a glance between sentences still reads;
+     * cleared by clearTurns(), close() and a new listening session.
+     */
+    private var widgetText: String? = null
+    private var widgetTranslation: String? = null
+
     /** Off, while translating, or always: whether the capsule floats over other apps. */
     fun setWidgetMode(mode: WidgetMode) {
         changeSettings { it.copy(widgetMode = mode) }
@@ -637,10 +651,20 @@ class ConversationController(
         bubbleJob = scope.launch {
             while (isActive) {
                 val s = _state.value
+                val live = s.live
+                if (live != null && live.text.isNotBlank()) {
+                    // A live utterance: the capsule follows it. Its translation
+                    // may still be in flight — the turn carries the carried-over
+                    // one, which is better than a blank line.
+                    widgetText = live.text
+                    widgetTranslation = live.translation
+                }
+                // No live utterance (a silence, a pause, a commit): the capsule
+                // keeps the last one instead of going blank.
                 TypingBubble.update(
                     translating = s.listening,
-                    text = s.live?.text ?: "",
-                    translation = s.live?.translation,
+                    text = widgetText ?: "",
+                    translation = widgetTranslation,
                     pinyin = settings.widgetPinyin,
                     level = channelLevels.maxOrNull() ?: 0f,
                     noAudio = recorder.captureError != null,
@@ -824,6 +848,11 @@ class ConversationController(
         releaseHeld()
         glasses.stop()
         host.leaveConversation()
+        // Closing ends the conversation: nothing left to carry or to show.
+        lastTranslation = null
+        lastTranslationLanguage = null
+        widgetText = null
+        widgetTranslation = null
         syncWidget()
     }
 
@@ -913,6 +942,13 @@ class ConversationController(
     private var nextTurnId = 1L
     private val translationJobs = mutableMapOf<Long, Job>()
     private var liveTranslateJob: Job? = null
+    /**
+     * The latest translation completed this session, carried to new turns in
+     * the same language until a better one arrives, so the capsule never goes
+     * blank between sentences. Reset by clearTurns() and close().
+     */
+    private var lastTranslation: String? = null
+    private var lastTranslationLanguage: String? = null
     /** The turn held open for a thinking pause, if any. */
     private var heldTurnId: Long? = null
     private var separationTotal = 0f
@@ -1081,6 +1117,10 @@ class ConversationController(
         muted.clear()
         mutedFrom = if (speech.state.value.playing) 0 else null
         _state.update { it.copy(recordingChannels = got, channelsIdentical = false, live = null, behindSeconds = 0) }
+        // A new conversation starts the capsule fresh; the carried-over
+        // translation stays — it's still the best for these languages.
+        widgetText = null
+        widgetTranslation = null
         loopJob = scope.launch {
             // A loop of its own, never the one below: that one waits on the
             // model, so a stalled call would freeze the very number meant to
@@ -1535,8 +1575,11 @@ class ConversationController(
         val live = Turn(
             id = -1, session = s.number, speaker = speaker, language = language, text = text,
             target = if (mode == ConversationMode.UNIVERSAL) UniversalPipeline.TARGET else ConversationLanguages.target(pair, language),
-            // Keep showing the previous translation until the new one arrives.
-            translation = if (alreadyEnglish) null else old?.translation?.takeIf { old.language == language },
+            // Keep showing the previous translation until the new one arrives —
+            // the last live turn's, else the latest completed one for this language.
+            translation = if (alreadyEnglish) null
+                else old?.translation?.takeIf { old.language == language }
+                    ?: lastTranslation?.takeIf { lastTranslationLanguage == language },
             untranslatable = !alreadyEnglish && !translator.canTranslate(language),
             romanization = translator.romanize(language, text), start = from, end = now,
         )
@@ -1547,6 +1590,10 @@ class ConversationController(
                 delay(200) // let quick changes settle
                 if (mode == ConversationMode.UNIVERSAL) {
                     val translated = runCatching { translator.translate(text, live.language) }.getOrNull() ?: return@launch
+                    // Record the carryover before the text-change guard: even if
+                    // newer speech arrived, this is still the best for the language.
+                    lastTranslation = translated.english
+                    lastTranslationLanguage = live.language
                     _state.update { st ->
                         val current = st.live
                         if (current?.text == text) {
@@ -1555,6 +1602,8 @@ class ConversationController(
                     }
                 } else {
                     val translated = runCatching { translator.translate(text, live.language, live.target) }.getOrNull() ?: return@launch
+                    lastTranslation = translated
+                    lastTranslationLanguage = live.language
                     _state.update { st ->
                         val current = st.live
                         if (current?.text == text) st.copy(live = current.copy(translation = translated)) else st
@@ -1628,6 +1677,20 @@ class ConversationController(
                         onFailure = { t.copy(translationFailed = true, pending = false) },
                     )
                 })
+            }
+            val tr = outcome.getOrNull()
+            if (tr != null && tr.text != null) {
+                // Record the carryover: even if newer speech arrived, this is
+                // still the best translation for the language.
+                lastTranslation = tr.text
+                lastTranslationLanguage = if (universal) tr.language ?: turn.language else turn.language
+                // Land the finished translation on the capsule when this turn is
+                // still the latest and nothing is live.
+                val latest = _state.value.turns.lastOrNull()
+                if (_state.value.live == null && latest != null && latest.id == id && latest.text == source) {
+                    widgetText = latest.text
+                    widgetTranslation = tr.text
+                }
             }
             outcome.exceptionOrNull()?.let { showMessage("Translation failed: ${it.message ?: it}") }
         }
