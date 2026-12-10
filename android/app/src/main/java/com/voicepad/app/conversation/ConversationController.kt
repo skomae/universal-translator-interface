@@ -12,6 +12,7 @@ import com.voicepad.app.CrashGuard
 import com.voicepad.app.CrashLog
 import com.voicepad.app.TranslatorHost
 import com.voicepad.app.audio.AudioRecorder
+import com.voicepad.app.data.Backlog
 import com.voicepad.app.data.Note
 import com.voicepad.app.data.NoteStore
 import com.voicepad.app.data.NoteTranslation
@@ -152,6 +153,12 @@ class ConversationController(
         val hearing: Boolean = false,
         /** A finished utterance is being transcribed. */
         val working: Boolean = false,
+        /**
+         * Seconds of finished speech the recogniser has not transcribed yet, or 0
+         * while it keeps up. Shown while listening so a stalled model cannot pass
+         * for a quiet room; see [com.voicepad.app.data.Backlog].
+         */
+        val behindSeconds: Int = 0,
         val hold: Hold? = null,
         /** A foldable is open (flat or half open). */
         val unfolded: Boolean = false,
@@ -187,6 +194,8 @@ class ConversationController(
 
     companion object {
         private const val TICK_MS = 500L
+        /** How often the "behind" notice is refreshed; independent of model calls. */
+        private const val BACKLOG_TICK_MS = 500L
         /** How many times a turn's read-aloud is tried before it's given up on. */
         private const val MAX_SPEAK_ATTEMPTS = 3
         private const val SR = AudioRecorder.SAMPLE_RATE
@@ -780,6 +789,13 @@ class ConversationController(
     private inner class Session(val number: Int, val noteId: String, val lanes: List<Lane>) {
         val startedAt = System.currentTimeMillis()
         var silenceReported = false
+        /**
+         * The utterance a model call is working on right now. [step] takes it out
+         * of [Lane.pending] before the call, so without this the backlog would go
+         * blind exactly while the model is stalled on it; it stays the oldest
+         * waiting utterance until the call returns.
+         */
+        var inFlight: Span? = null
     }
 
     private var session: Session? = null
@@ -953,8 +969,19 @@ class ConversationController(
         session = s
         muted.clear()
         mutedFrom = if (speech.state.value.playing) 0 else null
-        _state.update { it.copy(recordingChannels = got, channelsIdentical = false, live = null) }
+        _state.update { it.copy(recordingChannels = got, channelsIdentical = false, live = null, behindSeconds = 0) }
         loopJob = scope.launch {
+            // A loop of its own, never the one below: that one waits on the
+            // model, so a stalled call would freeze the very number meant to
+            // reveal it — and by the time the call returned the audio would be
+            // committed and the count back at 0. A child, so stopping cancels
+            // it with the rest.
+            launch {
+                while (isActive) {
+                    delay(BACKLOG_TICK_MS)
+                    session?.let { publishBacklog(it) }
+                }
+            }
             while (isActive) {
                 delay(TICK_MS)
                 try {
@@ -975,7 +1002,7 @@ class ConversationController(
 
     fun stopListening() {
         if (!_state.value.listening) return
-        _state.update { it.copy(listening = false, live = null, hearing = false, working = false) }
+        _state.update { it.copy(listening = false, live = null, hearing = false, working = false, behindSeconds = 0) }
         stopBackgroundService()
         liveTranslateJob?.cancel()
         val s = session
@@ -1042,7 +1069,16 @@ class ConversationController(
                 val span = lane.pending.removeFirst()
                 lane.finishedUpTo = maxOf(lane.finishedUpTo, span.end)
                 if (!final) _state.update { it.copy(working = true) }
-                finishUtterance(s, lane.channel, span, final)
+                // Out of the queue but not yet transcribed: it stays the oldest
+                // waiting utterance for the backlog's sake until the call
+                // returns, so a stalled model keeps the notice rising instead
+                // of freezing it at zero.
+                s.inFlight = span
+                try {
+                    finishUtterance(s, lane.channel, span, final)
+                } finally {
+                    s.inFlight = null
+                }
             }
         } finally {
             if (_state.value.working) _state.update { it.copy(working = false) }
@@ -1061,6 +1097,20 @@ class ConversationController(
                 ?: if (lane.detector?.inSpeech == true) maxOf(lane.quietAt - SR, now - MAX_LIVE - SR) else lane.detectedUpTo
         }
         recorder.discardBefore(keep - PAD - SR)
+    }
+
+    /**
+     * Keeps [UiState.behindSeconds] true: audio captured, speech found, no text
+     * yet. Runs on its own loop, whether or not a model is loaded or busy, so a
+     * slow recogniser is visible instead of looking like a quiet room. The
+     * utterance a model call is stalled on counts as waiting until the call
+     * returns, so the notice keeps rising through the stall (#109's rule).
+     */
+    private fun publishBacklog(s: Session) {
+        val now = recorder.sampleCount
+        val oldest = Backlog.oldestWaiting(s.inFlight?.start, s.lanes.map { it.pending.firstOrNull()?.start })
+        val behind = Backlog.behindSeconds(now, oldest, SR)
+        if (behind != _state.value.behindSeconds) _state.update { it.copy(behindSeconds = behind) }
     }
 
     private fun feed(lane: Lane, now: Int, final: Boolean) {

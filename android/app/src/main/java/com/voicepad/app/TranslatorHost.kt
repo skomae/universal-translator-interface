@@ -3,12 +3,14 @@ package com.voicepad.app
 import android.content.Context
 import androidx.core.content.edit
 import com.voicepad.app.audio.AudioInputs
+import com.voicepad.app.audio.AudioRecorder
 import com.voicepad.app.audio.InputDevice
 import com.voicepad.app.audio.WavFile
 import com.voicepad.app.data.Note
 import com.voicepad.app.data.NoteStore
 import com.voicepad.app.data.RevisionSource
 import com.voicepad.app.data.TranscriptionStatus
+import com.voicepad.app.data.TranscriptGuard
 import com.voicepad.app.data.withTranscription
 import com.voicepad.app.conversation.ConversationMode
 import com.voicepad.app.transcription.AutoEngine
@@ -250,7 +252,20 @@ class TranslatorHost(
         engineMutex.withLock {
             val current = engine ?: throw IllegalStateException("The model isn't loaded.")
             withContext(Dispatchers.Default) {
-                current.transcribe(samples, languageHint, preview)
+                val result = current.transcribe(samples, languageHint, preview)
+                // A decoder loop is cut here, before it reaches a turn, a
+                // translation, the glasses or the saved note: the audio is
+                // measured, not guessed, from the samples this call actually
+                // saw. Every engine's output passes through this one call, so
+                // previews, commits, re-cuts and the final pass all get the
+                // same rule — and it runs on the source transcript, before any
+                // romanisation, so pinyin is never judged by word rate.
+                val text = TranscriptGuard.clean(result.text, samples.size.toDouble() / AudioRecorder.SAMPLE_RATE)
+                if (text != result.text) {
+                    val seconds = samples.size / AudioRecorder.SAMPLE_RATE
+                    DebugLog.i(TAG, "transcript guard: ${result.text.length} chars -> ${text.length} for ${seconds}s of audio")
+                }
+                result.copy(text = text)
             }
         }
 
@@ -289,6 +304,10 @@ class TranslatorHost(
     fun setInput(key: String?) {
         prefs.edit { putString("inputDevice", key) }
         _state.update { it.copy(selectedInputKey = key) }
+    }
+
+    private companion object {
+        const val TAG = "TranslatorHost"
     }
 
     fun setTheme(mode: ThemeMode) {

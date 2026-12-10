@@ -1141,6 +1141,13 @@ private fun StatusLines(
         state.message?.let {
             add { StatusText(it, error = true, action = stringResource(R.string.action_ok), onAction = onDismissMessage) }
         }
+        // Right after the message, and ahead of everything else: a quiet room
+        // and a recogniser twenty seconds behind look the same on screen
+        // otherwise, and this is the one thing the three-line limit must not
+        // truncate away. See com.voicepad.app.data.Backlog.
+        if (state.listening && state.behindSeconds > 0) {
+            add { StatusText(stringResource(R.string.status_behind, state.behindSeconds)) }
+        }
         when (val s = hostState.engineStatus) {
             is EngineStatus.Loading -> add {
                 if (s.downloading) {

@@ -99,6 +99,7 @@
     <string name="status_glasses_disconnected">G1 眼镜已断开。</string>
     <string name="status_glasses_failed">眼镜：%1$s</string>
     <string name="status_glasses_permission">眼镜需要蓝牙权限。</string>
+    <string name="status_behind">正在聆听 · 落后 %1$d 秒</string>
     <string name="status_paused">已暂停——点按麦克风开始聆听。</string>
 
     <!-- Long press on a message -->

@@ -98,6 +98,7 @@
     <string name="status_glasses_disconnected">The G1 glasses disconnected.</string>
     <string name="status_glasses_failed">Glasses: %1$s</string>
     <string name="status_glasses_permission">The glasses need permission to use Bluetooth.</string>
+    <string name="status_behind">Listening · %1$d s behind</string>
     <string name="status_paused">Paused — tap the microphone to listen.</string>
 
     <!-- Long press on a message -->
