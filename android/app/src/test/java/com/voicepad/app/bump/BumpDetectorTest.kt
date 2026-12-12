@@ -78,6 +78,23 @@ class BumpDetectorTest {
         assertNotNull(detector.onSample(30f, 1_100))
     }
 
+    @Test fun aSyntheticKnockTakesTheSamePathAsARealOne() {
+        // The debug hook (`--es bumpfire`) feeds the detector, not the session: the
+        // threshold and the debounce still decide, exactly as for a real sample.
+        val detector = BumpDetector()
+        rest(detector)
+        val jolt = detector.synthetic(18f, 1_000)
+        assertNotNull(jolt)
+        // 18 m/s² above rest, reported as the sample a real accelerometer would have given.
+        assertEquals(9.81f + 18f, jolt!!.magnitude, 0.3f)
+        // Inside the debounce, nothing.
+        assertNull(detector.synthetic(18f, 1_100))
+        // Below the threshold, nothing (even long after the last jolt).
+        assertNull(detector.synthetic(6f, 4_000))
+        // And a real-strength knock later still counts.
+        assertNotNull(detector.synthetic(18f, 5_000))
+    }
+
     @Test fun aResetForgetsTheLastBump() {
         rest(detector)
         assertNotNull(detector.onSample(30f, 1_000))

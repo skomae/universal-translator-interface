@@ -338,6 +338,33 @@ class ConversationController(
         bump.bump(jolt.atMs, jolt.magnitude)
     }
 
+    /** A synthetic jolt waiting for the pool to be joined (debug: `--es bumpfire`). */
+    private var pendingSyntheticJolt: Float? = null
+
+    /**
+     * Debug only: knock the phone's own accelerometer from the outside, so one
+     * phone can be both sides of a live pairing test. The sample goes through the
+     * same [BumpDetector] a real jolt does — threshold and debounce included — and
+     * is sent down the same path. Fired now when the pool is waiting, otherwise
+     * held until it is (a launch-time extra arrives before the socket is up).
+     */
+    fun fireSyntheticBump(strength: Float) {
+        if (!BuildConfig.DEBUG) return
+        if (!strength.isFinite() || strength <= 0f) return
+        if (bump.state.value.phase != BumpSession.Phase.WAITING) {
+            pendingSyntheticJolt = strength
+            DebugLog.i("BUMP", "synthetic jolt ${strength} m/s² held until the pool is joined")
+            return
+        }
+        val before = bump.state.value.bumpsSent
+        val jolt = bumpSensor.inject(strength)
+        DebugLog.i(
+            "BUMP",
+            if (jolt == null) "synthetic jolt ${strength} m/s² ignored by the detector (below the threshold, or inside the debounce)"
+            else "synthetic jolt ${strength} m/s² recognised: sample ${jolt.magnitude} m/s² at ${jolt.atMs}, sent=${bump.state.value.bumpsSent > before}",
+        )
+    }
+
     /** Gives up waiting for a bump and goes back to the single-phone conversation. */
     fun cancelBump() {
         bump.cancel()
@@ -1178,6 +1205,7 @@ class ConversationController(
         // state is mirrored into the screen's state, and the other phone's turns
         // come through the same path a spoken one does.
         var lastBumpPhase: BumpSession.Phase? = null
+        var lastPeerLabel: String? = null
         scope.launch {
             bump.state.collect { session ->
                 _state.update { it.copy(bump = session) }
@@ -1189,12 +1217,21 @@ class ConversationController(
                             "peer=${session.peerName}/${session.peerLanguage} bumps=${session.bumpsSent} error=${session.error}",
                     )
                 }
+                val peerLabel = listOfNotNull(session.peerName, session.peerLanguage).joinToString("/")
+                if (peerLabel != lastPeerLabel) {
+                    lastPeerLabel = peerLabel
+                    if (peerLabel.isNotEmpty()) {
+                        DebugLog.i("BUMP", "peer hello: name=${session.peerName} lang=${session.peerLanguage}")
+                    }
+                }
                 // The accelerometer only matters while the pool is waiting for a bump.
                 if (session.phase == BumpSession.Phase.WAITING) {
                     bumpSensor.start(::onJolt)
                     // Where we are, to about a kilometre, so the relay can tell two phones
                     // bumped together from two strangers — only if location is already on.
                     bumpSensor.coarseLocation()?.let { (lat, lon) -> bump.located(lat, lon) }
+                    // A launch-time synthetic jolt waited for the socket to be up.
+                    pendingSyntheticJolt?.let { strength -> pendingSyntheticJolt = null; fireSyntheticBump(strength) }
                 } else {
                     bumpSensor.stop()
                 }

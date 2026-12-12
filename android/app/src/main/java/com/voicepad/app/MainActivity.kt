@@ -62,6 +62,10 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_BUMP_SERVER = "bumpserver"
         /** Debug-only extra: `--ez bump true` starts a two-phone session at launch (no tapping). */
         const val EXTRA_BUMP = "bump"
+        /** Debug-only extra: `--es bumpfire 30` knocks the accelerometer from the outside. */
+        const val EXTRA_BUMP_FIRE = "bumpfire"
+        /** Debug-only extra: `--ez bumpstop true` presses Stop (bye) without touching the screen. */
+        const val EXTRA_BUMP_STOP = "bumpstop"
         /** This fork translates into English: the reader's side is fixed. */
         const val MY_LANGUAGE = "en"
     }
@@ -166,6 +170,11 @@ class MainActivity : ComponentActivity() {
             openConversation()
             conversation.startBump()
         }
+        // ... and `--es bumpfire 30` knocks the accelerometer from the outside, through the
+        // same detector a real jolt takes, so one phone can test both sides of a pairing.
+        bumpFire(intent)
+        // ... and `--ez bumpstop true` presses Stop, so the far end sees a bye.
+        if (BuildConfig.DEBUG && intent?.getBooleanExtra(EXTRA_BUMP_STOP, false) == true) conversation.stopBump()
         // A foldable reports a hinge (a folding feature) only while unfolded.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -186,6 +195,27 @@ class MainActivity : ComponentActivity() {
     }
 
     private var cover: CoverScreen? = null
+
+    /**
+     * The activity is singleTask, so `am start … --es bumpfire 30` while the app is
+     * open arrives here and fires straight into the running wait pool — which is how
+     * a live pairing test controls the exact moment of the bump.
+     */
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        bumpFire(intent)
+        if (BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_BUMP_STOP, false)) conversation.stopBump()
+    }
+
+    /** Debug only: fire the jolt [intent] carries, if it carries one. */
+    private fun bumpFire(intent: android.content.Intent?): Boolean {
+        if (!BuildConfig.DEBUG) return false
+        val raw = intent?.getStringExtra(EXTRA_BUMP_FIRE) ?: return false
+        val strength = raw.trim().toFloatOrNull() ?: return false
+        conversation.fireSyntheticBump(strength)
+        return true
+    }
 
     override fun onDestroy() {
         cover?.stop()
