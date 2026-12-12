@@ -186,6 +186,8 @@ val downloadBundledAsrModel by tasks.registering {
 val bundledVoiceArchives = listOf(
     "vits-melo-tts-zh_en.tar.bz2",
     "kitten-nano-en-v0_8-int8.tar.bz2",
+    // Kitten can't load without its dictionary, which its archive leaves out.
+    "lexicon-en-us.txt",
 )
 val downloadBundledVoices by tasks.registering {
     description = "Fetches the bundled voices into assets for offline speech."

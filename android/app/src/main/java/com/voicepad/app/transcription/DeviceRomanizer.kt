@@ -1,20 +1,23 @@
 package com.voicepad.app.transcription
 
+import android.annotation.SuppressLint
 import android.icu.text.Transliterator
-import android.os.Build
 
 /**
- * The [Romanizer] backed by Android's built-in ICU (Android 10 and later;
- * earlier versions get no romanisation). Shared by translation, the notes
- * list's pinyin line and the word breakdown.
+ * The [Romanizer] backed by Android's built-in ICU. Shared by translation, the
+ * notes list's pinyin line and the word breakdown.
+ *
+ * Transliterator is only public API from Android 10, but the class is already
+ * there on Android 8 (checked on a Galaxy S7). So it is tried on every version,
+ * and a phone that hides or lacks it gets no romanisation.
  */
+@SuppressLint("NewApi")
 object DeviceRomanizer {
     private val cache = HashMap<String, Transliterator?>()
 
     /** ICU transform [id] applied to [text], or null when unavailable. */
     @Synchronized
     fun transliterate(id: String, text: String): String? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         val t = cache.getOrPut(id) { runCatching { Transliterator.getInstance(id) }.getOrNull() } ?: return null
         return runCatching { t.transliterate(text) }.getOrNull()
     }

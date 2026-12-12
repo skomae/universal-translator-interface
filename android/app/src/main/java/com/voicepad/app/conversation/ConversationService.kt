@@ -52,11 +52,26 @@ class ConversationService : Service() {
         var isForeground = false
             private set
 
+        /**
+         * Asked to start, but not yet in [onStartCommand]. Android crashes the
+         * app when a service started with startForegroundService() is stopped
+         * before it calls startForeground(), so [stop] has to wait that out.
+         * Main thread only, like the service's own callbacks.
+         */
+        private var starting = false
+
         fun start(context: Context) {
             ContextCompat.startForegroundService(context, Intent(context, ConversationService::class.java))
+            starting = true
         }
 
+        /**
+         * Call once listening has ended. A service still on its way up is left
+         * alone: it sees there is nothing to listen for and stops itself.
+         * That happens when the lock screen covers the app as it opens.
+         */
         fun stop(context: Context) {
+            if (starting) return
             context.stopService(Intent(context, ConversationService::class.java))
         }
     }
@@ -79,6 +94,7 @@ class ConversationService : Service() {
         // startForeground() even when it's about to stop — stopping without it
         // crashes the app ("did not then call Service.startForeground()").
         if (!started) createChannel()
+        starting = false
         val foreground = try {
             goForeground(build(controller.state.value))
             true
@@ -87,6 +103,7 @@ class ConversationService : Service() {
             // (in the background, or without the permission). Listening then falls
             // back to pausing when the app goes away; don't take the app down.
             DebugLog.w(TAG, "Couldn't keep listening in the background", e)
+            keepStartPromise()
             false
         }
         isForeground = foreground
@@ -191,6 +208,18 @@ class ConversationService : Service() {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } else {
             startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    /**
+     * A refused startForeground() doesn't count as a call, and stopping without
+     * one crashes the app. Android 14 has a type that needs no microphone
+     * access and may run for a moment; the caller stops the service right after.
+     */
+    private fun keepStartPromise() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        runCatching {
+            startForeground(NOTIFICATION_ID, build(controller.state.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE)
         }
     }
 

@@ -47,6 +47,8 @@ enum class LocalVoice(
         const val BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models"
         /** Kitten's English pronunciation dictionary, a separate download. */
         const val ENGLISH_LEXICON_URL = "$BASE/lexicon-en-us.txt"
+        /** The same dictionary inside the full build's APK. */
+        const val ENGLISH_LEXICON_ASSET = "voices/lexicon-en-us.txt"
 
         fun forLanguage(language: String): LocalVoice? = entries.firstOrNull { language in it.languages }
     }
@@ -58,7 +60,14 @@ class LocalVoiceFiles(private val context: Context) {
 
     fun directory(voice: LocalVoice) = File(root, voice.archive)
 
-    fun isInstalled(voice: LocalVoice) = File(directory(voice), ".complete").exists()
+    /**
+     * Whether [voice] can speak. Builds up to 1.5.1 marked a bundled Kitten
+     * complete without its dictionary, which it can't load without, so the
+     * marker alone isn't enough: [install] then adds what is missing.
+     */
+    fun isInstalled(voice: LocalVoice) = isMarked(voice) && hasDictionary(voice, directory(voice))
+
+    private fun isMarked(voice: LocalVoice) = File(directory(voice), ".complete").exists()
 
     fun discard(voice: LocalVoice) = directory(voice).deleteRecursively()
 
@@ -83,8 +92,16 @@ class LocalVoiceFiles(private val context: Context) {
         if (isInstalled(voice)) return@withContext
         val target = directory(voice)
         val folder = ModelFolder.get(context)
+        // Unpacked by an older build that left the dictionary out.
+        if (isMarked(voice)) {
+            addDictionary(voice, target, onSource, progress)
+            progress(1.0)
+            return@withContext
+        }
         if (folder.restore(ModelArchivePaths.directory(ModelArchivePaths.VOICES, voice.archive), target)) {
             onSource(InstallSource.LOCAL)
+            // The copy in the folder may come from such a build too.
+            addDictionary(voice, target, onSource, progress)
             progress(1.0)
             return@withContext
         }
@@ -96,9 +113,10 @@ class LocalVoiceFiles(private val context: Context) {
         }
         target.deleteRecursively()
         target.mkdirs()
-        // The full build ships the MeloTTS voice inside the APK; unpack that
-        // before spending a 167 MB download on it.
+        // The full build ships the voices inside the APK; unpack that before
+        // spending a download on them.
         if (unpackBundled(voice, target, onSource)) {
+            addDictionary(voice, target, onSource, progress)
             finishInstall(voice, target, folder)
             progress(1.0)
             return@withContext
@@ -110,11 +128,7 @@ class LocalVoiceFiles(private val context: Context) {
         download(voice.downloadUrl, { p -> progress(p * (1 - extra)) }) { input ->
             unpack(voice, target, input)
         }
-        if (voice == LocalVoice.KITTEN_EN) {
-            download(LocalVoice.ENGLISH_LEXICON_URL, { p -> progress(1 - extra + p * extra) }) { input ->
-                File(target, "lexicon.txt").outputStream().use { input.copyTo(it, 1 shl 16) }
-            }
-        }
+        addDictionary(voice, target, onSource) { p -> progress(1 - extra + p * extra) }
         finishInstall(voice, target, folder)
         progress(1.0)
     }
@@ -141,14 +155,9 @@ class LocalVoiceFiles(private val context: Context) {
             target.mkdirs()
             raw.inputStream().buffered(1 shl 16).use { unpack(voice, target, it) }
             // Kitten's dictionary is a second download, and a voice without it
-            // can't speak: fetch it if this phone can, or let the normal path
-            // report the failure properly. It's always from the network.
-            if (voice == LocalVoice.KITTEN_EN && !File(target, "lexicon.txt").exists()) {
-                onSource(InstallSource.NETWORK)
-                download(LocalVoice.ENGLISH_LEXICON_URL, {}) { input ->
-                    File(target, "lexicon.txt").outputStream().use { input.copyTo(it, 1 shl 16) }
-                }
-            }
+            // can't speak: take it from the APK or fetch it, or let the normal
+            // path report the failure properly.
+            addDictionary(voice, target, onSource) {}
             check(File(target, "tokens.txt").exists()) { "The archive held no voice files." }
             finishInstall(voice, target, folder)
             true
@@ -159,6 +168,30 @@ class LocalVoiceFiles(private val context: Context) {
         } finally {
             raw.delete()
         }
+    }
+
+    /** Whether [dir] holds the dictionary [voice] needs; only Kitten's comes separately. */
+    private fun hasDictionary(voice: LocalVoice, dir: File) =
+        voice != LocalVoice.KITTEN_EN || File(dir, LEXICON).length() > 0L
+
+    /**
+     * Puts Kitten's dictionary into [target] if it isn't there: from the APK
+     * when the build bundled it, else from the network. Written under another
+     * name first, so half a dictionary is never taken for a whole one.
+     */
+    private suspend fun addDictionary(voice: LocalVoice, target: File, onSource: (InstallSource) -> Unit, progress: (Double) -> Unit) {
+        if (hasDictionary(voice, target)) return
+        val part = File(target, "$LEXICON.part")
+        val write: suspend (InputStream) -> Unit = { input -> part.outputStream().use { input.copyTo(it, 1 shl 16) } }
+        val bundled = runCatching { context.assets.open(LocalVoice.ENGLISH_LEXICON_ASSET) }.getOrNull()
+        if (bundled != null) {
+            onSource(InstallSource.LOCAL)
+            bundled.use { write(it) }
+        } else {
+            onSource(InstallSource.NETWORK)
+            download(LocalVoice.ENGLISH_LEXICON_URL, progress, write)
+        }
+        check(part.length() > 0L && part.renameTo(File(target, LEXICON))) { "Couldn't store the voice's dictionary." }
     }
 
     private fun finishInstall(voice: LocalVoice, target: File, folder: ModelFolder) {
@@ -217,6 +250,9 @@ class LocalVoiceFiles(private val context: Context) {
         }
     }
 }
+
+/** What Kitten's dictionary is called once installed. */
+private const val LEXICON = "lexicon.txt"
 
 /** One loaded local voice. Not thread-safe; callers serialise access. */
 class LocalSynthesizer(val voice: LocalVoice, dir: File) {
