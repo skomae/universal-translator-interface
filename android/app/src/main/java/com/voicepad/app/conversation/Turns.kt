@@ -29,8 +29,9 @@ enum class ConversationLayout(val label: String) {
 /**
  * How speakers are told apart: one microphone channel each, by the sound of
  * their voice, or (with neither available) simply by the language they speak.
+ * [PEER] is the other phone in bump mode: not in this room at all.
  */
-enum class SpeakerSource { CHANNEL, VOICE, LANGUAGE }
+enum class SpeakerSource { CHANNEL, VOICE, LANGUAGE, PEER }
 
 /** Who said a turn. [index] counts from 0 within its [source]. */
 data class SpeakerRef(val source: SpeakerSource, val index: Int)

@@ -12,6 +12,7 @@ import androidx.core.content.edit
 import com.voicepad.app.BuildConfig
 import com.voicepad.app.CrashGuard
 import com.voicepad.app.CrashLog
+import com.voicepad.app.DebugLog
 import com.voicepad.app.TranslatorHost
 import com.voicepad.app.TypingBubble
 import com.voicepad.app.WidgetMode
@@ -39,6 +40,12 @@ import com.voicepad.app.speech.SpeechOutput
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import com.voicepad.app.audio.WavFile
+import com.voicepad.app.bump.BumpLink
+import com.voicepad.app.bump.BumpProtocol
+import com.voicepad.app.bump.BumpSession
+import com.voicepad.app.bump.OkHttpBumpLink
+import com.voicepad.app.bump.BumpDetector
+import com.voicepad.app.bump.BumpSensor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -193,8 +200,13 @@ class ConversationController(
          * says whether to turn it off. See [CrashGuard].
          */
         val crashedDuring: List<CrashGuard.Risky> = emptyList(),
+        /** The two-phone (bump) pairing: no room, waiting, paired, or the other phone left. */
+        val bump: BumpSession.State = BumpSession.State(),
     ) {
         val layout: ConversationLayout get() = settings.layout
+
+        /** Bump mode is chosen; whether a room is live is [bump]'s business. */
+        val bumpMode: Boolean get() = settings.mode == ConversationMode.BUMP
 
         /** How speakers are being told apart right now. */
         val speakerSource: SpeakerSource
@@ -231,15 +243,22 @@ class ConversationController(
         /** Who said [turn], for labels and the saved transcript. */
         fun speakerLabel(turn: Turn): String = speakerLabel(turn.speaker, turn.language)
 
-        /** Universal has no fixed pair: a turn is named by its language, not by a speaker. */
+        /**
+         * A turn is named by the language it was spoken in, never by a side: in
+         * Universal the reader may not know what they heard, and in bump mode
+         * "you" and "them" depend on which phone is holding the screen.
+         */
         fun speakerLabel(turn: Turn, mode: ConversationMode, @Suppress("UNUSED_PARAMETER") myLanguage: String = "en"): String =
-            if (mode == ConversationMode.UNIVERSAL) LanguageNames.label(turn.language) else speakerLabel(turn)
+            if (mode == ConversationMode.UNIVERSAL || mode == ConversationMode.BUMP) LanguageNames.label(turn.language)
+            else speakerLabel(turn)
 
         fun speakerLabel(speaker: SpeakerRef?, language: String): String = when (speaker?.source) {
             null -> LanguageNames.native(language)
             SpeakerSource.CHANNEL -> "Mic ${speaker.index + 1}"
             SpeakerSource.VOICE -> "Speaker ${speaker.index + 1}"
             SpeakerSource.LANGUAGE -> LanguageNames.native(language)
+            // The other phone: named by its language, like every turn in bump mode.
+            SpeakerSource.PEER -> LanguageNames.native(language)
         }
     }
 
@@ -260,6 +279,135 @@ class ConversationController(
 
     /** Live level 0..1 of each recorded channel, polled by the UI. */
     val channelLevels: FloatArray get() = recorder.channelLevels
+
+    // region Two phones (bump)
+
+    /**
+     * Where the pairing relay is. The real one, unless a debug build was pointed
+     * somewhere else (`--es bumpserver ws://10.0.2.2:8080/ws`), so the client can be
+     * exercised against a local server before bump.fr1.x0t.cc is up.
+     */
+    private fun bumpServer(): String =
+        prefs.getString("bumpServer", null)?.takeIf { it.isNotBlank() } ?: BumpProtocol.DEFAULT_SERVER
+
+    /** Debug only: point the pairing client at another relay (a laptop's test server). */
+    fun setBumpServer(url: String?) {
+        if (!BuildConfig.DEBUG) return
+        prefs.edit { if (url.isNullOrBlank()) remove("bumpServer") else putString("bumpServer", url) }
+    }
+
+    /**
+     * The two-phone session: the relay's wait pool, the jolt that pairs it with
+     * another phone, this phone's hello, and the other phone's turns. Every
+     * state it can be in is something the user did — start, cancel, stop, try
+     * again — so two phones never pair themselves.
+     */
+    val bump: BumpSession = BumpSession(
+        scope = scope,
+        openLink = { OkHttpBumpLink() },
+        name = deviceName(),
+        server = ::bumpServer,
+    )
+
+    /** The mode bump was entered from, restored when the user stops the session. */
+    private var modeBeforeBump: ConversationMode? = null
+
+    /** This phone's name in the other phone's UI. */
+    private fun deviceName(): String =
+        runCatching { android.os.Build.MODEL }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Phone"
+
+    /** Feels the knock that pairs two phones. */
+    private val bumpSensor by lazy { BumpSensor(context) }
+
+    /**
+     * Waits for a bump: joins the relay's pool and starts feeling for the knock.
+     * Listening starts with it — both phones hear their own person from then on —
+     * and the pair is made by bumping the two phones together, not by anything
+     * typed or shown.
+     */
+    fun startBump(): Boolean {
+        switchToBump()
+        if (!bump.start(settings.myLanguage)) return false
+        bumpSensor.start(::onJolt)
+        startListening()
+        return true
+    }
+
+    /** The phone felt the knock: through the relay inside a millisecond or two. */
+    private fun onJolt(jolt: BumpDetector.Jolt) {
+        bump.bump(jolt.atMs, jolt.magnitude)
+    }
+
+    /** Gives up waiting for a bump and goes back to the single-phone conversation. */
+    fun cancelBump() {
+        bump.cancel()
+        bumpSensor.stop()
+        restoreModeAfterBump()
+    }
+
+    /**
+     * In bump mode each phone declares only its own language: changing it names
+     * what this phone hears and speaks, and leaves the room alone.
+     */
+    fun setMyLanguage(language: String) {
+        if (language == settings.myLanguage) return
+        changeSettings { it.copy(myLanguage = language) }
+        if (settings.mode == ConversationMode.BUMP) {
+            bump.setMyLanguage(language)
+            ensureEngineFitsMode()
+            prepareTranslation()
+        } else {
+            setLanguages(language, settings.theirLanguage)
+        }
+    }
+
+    /** Ends the session on both phones and goes back to the single-phone conversation. */
+    fun stopBump() {
+        bump.stop()
+        bumpSensor.stop()
+        restoreModeAfterBump()
+    }
+
+    /**
+     * Tries again, after the other phone left or the link failed: back to the
+     * pool for another bump, on the user's tap and never on a timer. The other
+     * phone has to do the same, and then the phones are knocked together again.
+     */
+    fun retryBump(): Boolean {
+        if (!bump.retry()) return false
+        bumpSensor.start(::onJolt)
+        startListening()
+        return true
+    }
+
+    private fun switchToBump() {
+        if (settings.mode == ConversationMode.BUMP) return
+        modeBeforeBump = settings.mode
+        changeSettings { it.copy(mode = ConversationMode.BUMP) }
+        ensureEngineFitsMode()
+        clearTurns()
+        prepareTranslation()
+    }
+
+    private fun restoreModeAfterBump() {
+        if (settings.mode != ConversationMode.BUMP) return
+        val back = modeBeforeBump ?: ConversationMode.PAIRED
+        modeBeforeBump = null
+        changeSettings { it.copy(mode = back) }
+        ensureEngineFitsMode()
+        prepareTranslation()
+    }
+
+    /** A session nobody is in shouldn't keep a socket open: leaving bump mode ends the room. */
+    private fun endBumpIfLeaving(next: ConversationMode) {
+        if (settings.mode == ConversationMode.BUMP && next != ConversationMode.BUMP) {
+            bump.stop()
+            bumpSensor.stop()
+            modeBeforeBump = null
+        }
+    }
+
+    // endregion
 
     // region Settings
 
@@ -326,12 +474,15 @@ class ConversationController(
     }
 
     /**
-     * Switches between Universal and Paired. Old turns were translated under
-     * the other rule, so the feed is cleared rather than reinterpreting them.
+     * Switches between Universal, Paired and the two-phone rule. Old turns were
+     * translated under the other rule, so the feed is cleared rather than
+     * reinterpreting them. Leaving bump mode ends the room it was in.
      */
     fun setMode(mode: ConversationMode) {
         if (mode == settings.mode) return
+        endBumpIfLeaving(mode)
         changeSettings { it.copy(mode = mode) }
+        if (mode == ConversationMode.BUMP) ensureEngineFitsMode()
         clearTurns()
         if (_state.value.visible) prepareTranslation()
     }
@@ -345,6 +496,7 @@ class ConversationController(
     fun chooseLanguage(mine: String, theirs: String) {
         if (mine == theirs) return
         if (settings.mode == ConversationMode.PAIRED && mine == settings.myLanguage && theirs == settings.theirLanguage) return
+        endBumpIfLeaving(ConversationMode.PAIRED)
         changeSettings { it.copy(myLanguage = mine, theirLanguage = theirs, mode = ConversationMode.PAIRED) }
         clearTurns()
         if (_state.value.visible) prepareTranslation()
@@ -353,6 +505,7 @@ class ConversationController(
     /** '中文 ⇄ English': the pair the app is best at, selected from a language picker. */
     fun chooseChinesePair() {
         if (settings.mode == ConversationMode.PAIRED && settings.myLanguage == "en" && settings.theirLanguage == "zh") return
+        endBumpIfLeaving(ConversationMode.PAIRED)
         changeSettings { it.copy(myLanguage = "en", theirLanguage = "zh", mode = ConversationMode.PAIRED) }
         clearTurns()
         if (_state.value.visible) prepareTranslation()
@@ -361,6 +514,7 @@ class ConversationController(
     /** 'All languages → English': the universal rule, selected from a language picker. */
     fun chooseUniversal() {
         if (settings.mode == ConversationMode.UNIVERSAL) return
+        endBumpIfLeaving(ConversationMode.UNIVERSAL)
         changeSettings { it.copy(mode = ConversationMode.UNIVERSAL) }
         ensureEngineFitsMode()
         clearTurns()
@@ -401,6 +555,7 @@ class ConversationController(
     fun pinLanguage(language: String) {
         if (language == settings.myLanguage) return
         if (settings.mode == ConversationMode.PAIRED && settings.theirLanguage == language) return
+        endBumpIfLeaving(ConversationMode.PAIRED)
         changeSettings { it.copy(myLanguage = "en", theirLanguage = language, mode = ConversationMode.PAIRED) }
         if (_state.value.visible) prepareTranslation()
     }
@@ -409,6 +564,11 @@ class ConversationController(
      * Universal hears the world; the paired engines (SenseVoice, Parakeet) only hear
      * their own corner of it. If a world model is already on the phone, use it rather
      * than silently transcribing Bulgarian as Russian.
+     *
+     * Bump mode has a pair of its own — each phone knows both languages — so it
+     * follows the pair rule instead: an East-Asian side means the Auto Asian
+     * pipeline, anything else Whisper turbo (see [BumpEngine]), and only a model
+     * already on the phone: nothing starts a big download mid-conversation.
      */
     private fun ensureEngineFitsMode() {
         // Lite never runs the heavy models: drop to SenseVoice.
@@ -416,8 +576,13 @@ class ConversationController(
             if (host.state.value.activeEngine.tooHeavyForLite) host.setEngineChoice(EngineChoice.SENSE_VOICE)
             return
         }
-        if (settings.mode != ConversationMode.UNIVERSAL) return
         val s = host.state.value
+        if (settings.mode == ConversationMode.BUMP) {
+            val engine = BumpEngine.forPair(settings.myLanguage, settings.theirLanguage, s.installedEngines, settings.capabilityTier)
+            if (engine != null && engine != s.activeEngine) host.setEngineChoice(engine)
+            return
+        }
+        if (settings.mode != ConversationMode.UNIVERSAL) return
         if (s.activeEngine.hearsTheWorld) return
         val target = listOf(EngineChoice.WHISPER_TURBO, EngineChoice.WHISPER_SMALL)
             .firstOrNull { it in s.installedEngines } ?: return
@@ -857,6 +1022,14 @@ class ConversationController(
         releaseHeld()
         glasses.stop()
         host.leaveConversation()
+        // Closing ends the conversation — and the room it was having, if it was a
+        // two-phone one: a session nobody is watching shouldn't keep a socket and
+        // the other person's turns arriving. The mode stays; pairing is a tap away.
+        if (bump.state.value.running) {
+            bump.stop()
+            bumpSensor.stop()
+            modeBeforeBump = null
+        }
         // Closing ends the conversation: nothing left to carry or to show.
         lastTranslation = null
         lastTranslationLanguage = null
@@ -1001,6 +1174,41 @@ class ConversationController(
                 }
             }
         }
+        // The pairing session lives next to the conversation, not inside it: its
+        // state is mirrored into the screen's state, and the other phone's turns
+        // come through the same path a spoken one does.
+        var lastBumpPhase: BumpSession.Phase? = null
+        scope.launch {
+            bump.state.collect { session ->
+                _state.update { it.copy(bump = session) }
+                if (session.phase != lastBumpPhase) {
+                    lastBumpPhase = session.phase
+                    DebugLog.i(
+                        "BUMP",
+                        "phase=${session.phase} room=${session.room} role=${session.role} " +
+                            "peer=${session.peerName}/${session.peerLanguage} bumps=${session.bumpsSent} error=${session.error}",
+                    )
+                }
+                // The accelerometer only matters while the pool is waiting for a bump.
+                if (session.phase == BumpSession.Phase.WAITING) {
+                    bumpSensor.start(::onJolt)
+                    // Where we are, to about a kilometre, so the relay can tell two phones
+                    // bumped together from two strangers — only if location is already on.
+                    bumpSensor.coarseLocation()?.let { (lat, lon) -> bump.located(lat, lon) }
+                } else {
+                    bumpSensor.stop()
+                }
+                val peer = session.peerLanguage
+                if (peer != null && settings.mode == ConversationMode.BUMP && peer != settings.theirLanguage) {
+                    // The other phone just said what it speaks: that's the second half of
+                    // the pair, so packs and the engine can be settled before its first turn.
+                    changeSettings { it.copy(theirLanguage = peer) }
+                    ensureEngineFitsMode()
+                    if (_state.value.visible) prepareTranslation()
+                }
+            }
+        }
+        scope.launch { bump.turns.collect(::onPeerTurn) }
         // Retention: delete the recordings the chosen age lets go of, now and
         // every so often while the app is open, so a phone in a long conversation
         // gets its disk back without a restart. The note being recorded is never
@@ -1372,6 +1580,8 @@ class ConversationController(
         heldTurnId = null
         _state.update { st -> st.copy(hold = null, turns = st.turns.map { if (it.id == id) it.copy(held = false) else it }) }
         translate(id)
+        // Held back while it sounded unfinished; now it's what was said, the other phone gets it.
+        _state.value.turns.firstOrNull { it.id == id }?.let(::sendOwnTurn)
     }
 
     /**
@@ -1540,6 +1750,9 @@ class ConversationController(
         }
         liveTranslateJob?.cancel()
         if (hold) translationJobs.remove(turn.id)?.cancel() else translate(turn.id)
+        // Bump: a settled turn is what the other phone gets to translate. A held one
+        // goes when its thinking pause ends (releaseHeld), so a fragment never travels.
+        if (!hold) sendOwnTurn(turn)
         // Keep the transcript on disk in case the app dies.
         store.update(s.noteId) { it.copy(partialText = transcriptOf(s.number)) }
     }
@@ -1578,7 +1791,14 @@ class ConversationController(
      * when no more words can come.
      */
     private fun speakSettled(s: Session, now: Int, ignoreGap: Boolean = false) {
+        // On two phones nobody hears this phone but its wearer, and their own words
+        // read back to them are noise: only the other phone's turns are spoken, as
+        // they arrive. The read-aloud switch belongs to the single-phone modes.
+        if (settings.mode == ConversationMode.BUMP) return
         for (turn in _state.value.turns) {
+            // The other phone's turns are already read out when they arrive, in this
+            // phone's language: reading them again here would say each one twice.
+            if (turn.speaker?.source == SpeakerSource.PEER) continue
             if (turn.session != s.number || turn.id in spokenTurns) continue
             val translation = turn.translation ?: continue
             // Held open for a thinking pause, or its translation is being redone: not finished yet.
@@ -1817,7 +2037,9 @@ class ConversationController(
                 if (mode == ConversationMode.UNIVERSAL) {
                     // Only their side's language is known; other sources download on first use.
                     translator.prepareEnglish(their)
-                } else {
+                } else if (a != b) {
+                    // In bump mode both phones may have declared the same language: there's
+                    // no pair to download, and ML Kit refuses a language translated to itself.
                     translator.prepare(a, b)
                 }
                 _state.update { it.copy(translation = Readiness.Ready) }
@@ -1868,6 +2090,126 @@ class ConversationController(
             } catch (e: Throwable) {
                 _state.update { it.copy(voiceModel = Readiness.Failed(e.message ?: "Couldn't load the voice model.")) }
             }
+        }
+    }
+
+    // endregion
+
+    // region Bump routing
+
+    /**
+     * Turns already sent to the other phone, by their text: a turn that grew
+     * after it was sent (the speaker carried on) is sent again once, and the
+     * other phone folds it into the line it already has.
+     */
+    private val sentToPeer = mutableMapOf<Long, String>()
+
+    /** When the last turn from the other phone arrived, for folding a continued one in. */
+    private var lastPeerTurnAt = 0L
+
+    /** Pairs whose translation packs this session has already asked for. */
+    private val preparedPairs = mutableSetOf<String>()
+
+    /**
+     * Hands one settled turn of ours to the other phone. Only what was finally
+     * said, in the language it was said in: the other phone translates it into
+     * its wearer's language itself.
+     */
+    private fun sendOwnTurn(turn: Turn) {
+        if (settings.mode != ConversationMode.BUMP) return
+        if (!_state.value.bump.paired) return
+        if (sentToPeer[turn.id] == turn.text) return
+        sentToPeer[turn.id] = turn.text
+        bump.sendTurn(turn.text, turn.language)
+    }
+
+    /**
+     * The other phone finished an utterance. It's shown at once, labelled with
+     * the language it was spoken in, translated into this wearer's language,
+     * and read out into their own earphones — the same voice path every other
+     * line takes, so Bluetooth routing and audio focus stay the phone's
+     * business, not this app's.
+     */
+    private fun onPeerTurn(message: BumpProtocol.Message.Turn) {
+        if (settings.mode != ConversationMode.BUMP) return
+        val text = message.text.trim()
+        if (text.isEmpty()) return
+        val mine = settings.myLanguage
+        // The turn says what language it was spoken in; only a phone that forgot to
+        // say is guessed at, from the writing system, then from the declared pair.
+        val spoken = message.language?.let { LanguageTags.fromModel(it) }?.takeIf { it.isNotBlank() }
+            ?: ConversationDetect.byScript(text)
+            ?: settings.theirLanguage
+        val now = System.currentTimeMillis()
+        val last = _state.value.turns.lastOrNull()
+        DebugLog.i("BUMP", "peer turn ${spoken}: ${text.take(80)}")
+        val continues = BumpTurns.continues(last, lastPeerTurnAt, text, spoken, now)
+        lastPeerTurnAt = now
+        val at = recorder.sampleCount
+        val id = if (continues) last!!.id else nextTurnId++
+        val arriving = Turn(
+            id = id,
+            // Part of the conversation being recorded, when one is: same session, same note.
+            session = session?.number ?: DEMO_SESSION,
+            speaker = SpeakerRef(SpeakerSource.PEER, 1),
+            language = spoken,
+            text = text,
+            target = mine,
+            // The line it replaces keeps its translation until the new one lands.
+            translation = if (continues) last?.translation else null,
+            pending = BumpTurns.wantsTranslation(spoken, mine),
+            romanization = translator.romanize(spoken, text),
+            start = at,
+            end = at,
+        )
+        _state.update { st -> st.copy(turns = st.turns.filterNot { it.id == id } + arriving) }
+        val recording = session
+        if (recording != null) {
+            scope.launch { store.update(recording.noteId) { it.copy(partialText = transcriptOf(recording.number)) } }
+        }
+        scope.launch {
+            var translated: String? = null
+            var failed = false
+            if (arriving.pending) {
+                try {
+                    ensurePacks(mine, spoken)
+                    translated = translator.translate(text, spoken, mine)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    failed = true
+                    showMessage("Translation failed: ${e.message ?: e}")
+                }
+            }
+            _state.update { st ->
+                st.copy(turns = st.turns.map { t ->
+                    if (t.id != id || t.text != text) t
+                    else t.copy(
+                        translation = translated,
+                        translationRomanization = translated?.let { translator.romanize(mine, it) },
+                        pending = false,
+                        translationFailed = failed,
+                    )
+                })
+            }
+            // In the wearer's language, in the wearer's ears. Nothing when the other
+            // phone already spoke it.
+            speech.enqueue(speechId(id, mine), translated ?: text, mine)
+        }
+    }
+
+    /** Gets the packs for this pair the first time a turn needs them (they may not be downloaded yet). */
+    private suspend fun ensurePacks(a: String, b: String) {
+        if (a == b) return
+        val key = listOf(a, b).sorted().joinToString("|")
+        if (!preparedPairs.add(key)) return
+        try {
+            translator.prepare(a, b)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // Either side may simply have no pack; the translation itself will say so.
+            preparedPairs.remove(key)
         }
     }
 
