@@ -7,6 +7,7 @@ import com.voicepad.app.audio.AudioRecorder
 import com.voicepad.app.audio.InputDevice
 import com.voicepad.app.audio.WavFile
 import com.voicepad.app.data.Note
+import com.voicepad.app.data.NoteRetention
 import com.voicepad.app.data.NoteStore
 import com.voicepad.app.data.RevisionSource
 import com.voicepad.app.data.TranscriptionStatus
@@ -160,6 +161,25 @@ class TranslatorHost(
             }
         }
     }
+
+    // region Retention
+
+    /**
+     * Deletes the recordings older than the age the user chose, and keeps every
+     * note and transcript (see [com.voicepad.app.data.AudioRetention]).
+     *
+     * Called when the app opens, at the end of each session and every so often
+     * while it is open, so a long conversation doesn't wait for a restart to give
+     * its disk back. Deletes files, so call it off the main thread.
+     *
+     * @return how many recordings went.
+     */
+    fun sweepAudioRetention(busyIds: Set<String> = emptySet()): Int =
+        runCatching { store.deleteAgedAudio(NoteRetention.load(context), busyIds = busyIds) }
+            .onFailure { DebugLog.i(TAG, "retention sweep failed: ${it.message}") }
+            .getOrDefault(0)
+
+    // endregion
 
     // region Engine
 

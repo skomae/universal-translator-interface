@@ -240,16 +240,16 @@
     <string name="cd_pause_translating">Pause translating</string>
 
     <string name="settings_history_title">Conversation history</string>
-    <string name="settings_retention_title">Keep conversations</string>
+    <string name="settings_retention_title">Keep recordings</string>
     <string name="retention_off">Off</string>
-    <string name="retention_day">1 day</string>
-    <string name="retention_week">1 week</string>
-    <string name="retention_month">1 month</string>
-    <string name="retention_year">1 year</string>
-    <string name="retention_custom">Custom</string>
-    <string name="settings_retention_days">Days</string>
-    <string name="settings_retention_hint_off">Off: nothing is ever removed.</string>
-    <string name="settings_retention_hint_on">Older conversations are deleted when the app opens, audio included. Starred conversations are kept for good; pinning alone doesn\'t keep one.</string>
+    <string name="retention_now">Immediately</string>
+    <string name="retention_hour_1">1 hour</string>
+    <string name="retention_hour_3">3 hours</string>
+    <string name="retention_hour_24">1 day</string>
+    <string name="retention_day_7">1 week</string>
+    <string name="retention_day_30">1 month</string>
+    <string name="settings_retention_hint_off">Off: every recording is kept.</string>
+    <string name="settings_retention_hint_on">Recordings older than this are deleted automatically; the transcripts stay for good. Pinned and starred conversations keep theirs.</string>
     <string name="settings_clear_screen_hint">Clears what\'s on the screen now; what\'s saved in the history stays.</string>
     <string name="settings_version">Version %1$s</string>
 
@@ -271,8 +271,8 @@
     <string name="history_empty_hint">Everything you translate is kept here, on this phone.</string>
     <string name="history_today">Today %1$s</string>
     <string name="history_yesterday">Yesterday %1$s</string>
-    <string name="cd_star_off">Star this conversation so cleanup keeps it.</string>
-    <string name="cd_star_on">Starred: kept for good. Tap to unstar.</string>
+    <string name="cd_star_off">Star this conversation to keep its recording.</string>
+    <string name="cd_star_on">Starred: its recording is kept. Tap to unstar.</string>
     <string name="cd_pause">Pause</string>
     <string name="cd_play_recording">Play the recording</string>
     <string name="cd_back">Back</string>

@@ -222,6 +222,8 @@ class ConversationController(
         private const val IDENTICAL_DB = 1.5f
         /** Session number demo turns are filed under: no recording ever uses it, so they're never saved. */
         private const val DEMO_SESSION = 0
+        /** How often the audio sweep checks for recordings past their age; 15 minutes to match a session's pace. */
+        private const val AUDIO_RETENTION_INTERVAL_MS = 15L * 60L * 1000L
 
         /** Identifies a turn read out in one language, for the speaker icons. */
         fun speechId(turnId: Long, language: String) = "$turnId:$language"
@@ -946,6 +948,8 @@ class ConversationController(
     private var loopJob: Job? = null
     /** Previous session still finishing (its audio lives in [recorder] until then). */
     private var finishingJob: Job? = null
+    /** The note [finishingJob] is still writing; swept last, never under the job. */
+    private var finishingNoteId: String? = null
     private var nextTurnId = 1L
     private val translationJobs = mutableMapOf<Long, Job>()
     private var liveTranslateJob: Job? = null
@@ -997,10 +1001,24 @@ class ConversationController(
                 }
             }
         }
+        // Retention: delete the recordings the chosen age lets go of, now and
+        // every so often while the app is open, so a phone in a long conversation
+        // gets its disk back without a restart. The note being recorded is never
+        // a candidate (its status is RECORDING), and no note or transcript is
+        // ever removed.
+        scope.launch {
+            while (isActive) {
+                withContext(Dispatchers.IO) { host.sweepAudioRetention(busyIds = liveNoteIds()) }
+                delay(AUDIO_RETENTION_INTERVAL_MS)
+            }
+        }
         // The capsule (Always mode) comes back with the app; permission is
         // only ever asked for from setWidgetMode, never here.
         syncWidget()
     }
+
+    /** Notes the conversation is holding right now: never swept, whatever their saved status. */
+    private fun liveNoteIds(): Set<String> = setOfNotNull(session?.noteId, finishingNoteId)
 
     private fun isEcho(span: Span): Boolean {
         val from = mutedFrom
@@ -1178,7 +1196,8 @@ class ConversationController(
         host.endConversationInput()
         val job = loopJob
         loopJob = null
-        finishingJob = scope.launch {
+        finishingNoteId = s.noteId
+        val finishing = scope.launch {
             job?.cancelAndJoin()
             try {
                 if (host.isEngineReady) step(s, final = true)
@@ -1194,8 +1213,14 @@ class ConversationController(
             // conversation shouldn't swallow the final lines.
             if (settings.autoSpeak) speakSettled(s, recorder.sampleCount, ignoreGap = true)
             save(s)
+            // "Immediately" acts the moment the text exists, rather than at the
+            // next sweep: the recording has done its job once the transcript is
+            // saved. The note itself stays.
+            withContext(Dispatchers.IO) { host.sweepAudioRetention() }
             s.lanes.forEach { it.detector?.release() }
         }
+        finishingJob = finishing
+        finishing.invokeOnCompletion { if (finishingNoteId == s.noteId) finishingNoteId = null }
     }
 
     /**
