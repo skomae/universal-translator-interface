@@ -300,4 +300,30 @@
     <string name="crash_guard_body">这很可能导致了应用崩溃。要关闭它吗？你可以在对话设置中重新打开。</string>
     <string name="crash_guard_saved">崩溃详情已保存——复制出来有助于修复问题。</string>
     <string name="crash_copy_prefix">在%1$s时：\n\n%2$s</string>
+
+
+    <!-- Two phones (bump) -->
+    <string name="bump_title">两部手机</string>
+    <string name="bump_intro">一人一部手机。把两部手机轻轻磕在一起即可配对；之后各自在自己的耳机里听到对方的话翻成自己的语言。</string>
+    <string name="bump_language_line">你说%1$s · 对方说%2$s</string>
+    <string name="bump_start">开始配对</string>
+    <string name="bump_start_hint">两部手机都点一下，然后把它们握在一起磕一下。</string>
+    <string name="bump_waiting">把两部手机磕在一起</string>
+    <string name="bump_waiting_hint">一只手握着两部手机，磕一下。两边的屏幕会在同一刻配对；不需要输入，也不显示任何号码。</string>
+    <string name="bump_heard_one">已感到 1 次碰撞</string>
+    <string name="bump_heard_many">已感到 %1$d 次碰撞</string>
+    <string name="bump_connecting">正在连接…</string>
+    <string name="bump_cancel">取消</string>
+    <string name="bump_paired">已与 %1$s 配对</string>
+    <string name="bump_paired_unnamed">已配对。说话吧——这部手机会为你翻译。</string>
+    <string name="bump_peer_left">对方的手机已断开。</string>
+    <string name="bump_failed">配对失败。</string>
+    <string name="bump_stop">停止</string>
+    <string name="bump_strip_waiting">等待磕一下</string>
+    <string name="bump_strip_paired">已与 %1$s 配对</string>
+    <string name="bump_strip_peer_left">对方的手机已断开</string>
+    <string name="bump_strip_failed">配对失败</string>
+    <string name="bump_privacy">中继只把你的话从一部手机传到另一部，以及磕碰的那一刻——仅在你已经允许定位时，才加上大致的位置。翻译和朗读都在各自的手机上完成。</string>
+    <string name="bump_settings_hint">把两部手机磕在一起配对，各自在自己的耳机里听到对方的翻译。</string>
+    <string name="bump_settings_open">配对手机</string>
 </resources>

@@ -299,4 +299,30 @@
     <string name="crash_guard_body">That most likely made the app crash. Turn it off? You can turn it back on in conversation settings.</string>
     <string name="crash_guard_saved">Crash details were saved — copying them helps get this fixed.</string>
     <string name="crash_copy_prefix">During: %1$s\n\n%2$s</string>
+
+
+    <!-- Two phones (bump) -->
+    <string name="bump_title">Two phones</string>
+    <string name="bump_intro">One phone each. Knock the two phones together to pair; each of you then hears the other translated into your own language, in your own earphones.</string>
+    <string name="bump_language_line">You speak %1$s · they speak %2$s</string>
+    <string name="bump_start">Start bump</string>
+    <string name="bump_start_hint">Do this on both phones, then hold them together and knock them once.</string>
+    <string name="bump_waiting">Bump the phones together</string>
+    <string name="bump_waiting_hint">Hold both phones in one hand and knock them together once. Both screens pair at the same moment; nothing is typed or shown.</string>
+    <string name="bump_heard_one">felt 1 bump</string>
+    <string name="bump_heard_many">felt %1$d bumps</string>
+    <string name="bump_connecting">Connecting…</string>
+    <string name="bump_cancel">Cancel</string>
+    <string name="bump_paired">Paired with %1$s</string>
+    <string name="bump_paired_unnamed">Paired. Say something — this phone translates for you.</string>
+    <string name="bump_peer_left">The other phone disconnected.</string>
+    <string name="bump_failed">Couldn\'t pair.</string>
+    <string name="bump_stop">Stop</string>
+    <string name="bump_strip_waiting">waiting for a bump</string>
+    <string name="bump_strip_paired">paired with %1$s</string>
+    <string name="bump_strip_peer_left">other phone gone</string>
+    <string name="bump_strip_failed">couldn\'t pair</string>
+    <string name="bump_privacy">The relay only passes your words from one phone to the other, the moment of the bump, and — only if you already allow location — roughly where you are. Translation and the voice happen on each phone.</string>
+    <string name="bump_settings_hint">Knock two phones together to pair, and translate each other into your own earphones.</string>
+    <string name="bump_settings_open">Bump a phone</string>
 </resources>
