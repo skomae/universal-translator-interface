@@ -334,6 +334,92 @@ arrive, and the caption view headlines only the newest sentence of it.
 The sherpa-onnx library (`app/libs/sherpa-onnx-2.0.3.aar`) is downloaded
 automatically from GitHub Releases on the first build.
 
+### Model packs for local builds
+
+A bundled build (`-PbundleModel=true`, which is how the zh-en and full release
+APKs are made) adds about 1 GB of models to the APK: the sherpa-onnx ASR
+archives, the two speak-aloud voices (Kitten, MeloTTS) and the Bergamot zh<->en
+translation models. None of it is in git — the repository stays small — so the
+build fetches it from GitHub Releases and Mozilla's storage bucket the first
+time. **Keep the copy it leaves behind.**
+
+Every fetch lands in a local cache first and the build takes the files from
+there, so this directory is what stands between you and a 975 MB download:
+
+```
+android/models/                  # gitignored, never committed
+  asr/<archive>.tar.bz2          speech models   -> app/src/main/assets/models/
+  voices/<archive>.tar.bz2       voices          -> app/src/main/assets/voices/
+  bergamot/<name>                zh<->en NMT     -> app/src/main/assets/bergamot/
+  vad/silero_vad.onnx                             -> app/src/main/assets/
+  libs/sherpa-onnx-2.0.3.aar                      -> app/libs/
+```
+
+Keep it for three reasons:
+
+- **Bandwidth and time.** The packs total 975 MB now, 1.6 GB with Whisper turbo
+  (`-PbundleUniversal=true`); a cold fetch on a hotel or phone-tethered
+  connection is an afternoon, and the archives are re-linked from the cache in
+  seconds.
+- **A China network can't build without it.** `github.com` releases and
+  `storage.googleapis.com` (Bergamot) are both unreachable there, so a checkout
+  with no cache can't produce a bundled APK at all until it is somewhere else.
+  A lite build needs only the sherpa-onnx AAR from GitHub — one 52 MB fetch,
+  which is in the cache too.
+- **It survives the usual cleanups.** `git clean -xdf`, `rm -rf app/build` and a
+  throwaway `git worktree` all lose the unpacked assets; they don't lose this.
+
+`./gradlew -q listModelCache` says what is cached and what a bundled build
+would still have to fetch; `scripts/model-cache.sh list` / `verify` do the same
+from the repository root and check the Bergamot sha256 sums. One cache can serve
+several checkouts — pointing at it is cheaper than copying gigabytes:
+
+```sh
+# e.g. reuse the cache your main checkout already has
+./gradlew assembleRelease -PbundleModel=true -PmodelCache=/path/to/other/checkout/android/models
+# or: export UNIVERSAL_MODEL_CACHE=/path/to/other/checkout/android/models
+```
+
+#### Saving the packs off a phone that already has them
+
+A bundled release APK carries the packs as assets, byte for byte what the build
+would have downloaded, so an installed app on a phone is a copy of the cache
+that needs no network and no Google account:
+
+```sh
+PKG=com.universaltranslator.app          # .zhen for the zh-en build
+APK=$(adb -s <serial> shell pm path $PKG | head -1 | sed 's/^package://' | tr -d '\r')
+adb -s <serial> pull "$APK" /tmp/universal.apk
+mkdir -p android/models/{asr,voices,bergamot}
+unzip -o -j /tmp/universal.apk 'assets/models/*' 'assets/voices/*' 'assets/bergamot/*' -d /tmp/packs
+mv /tmp/packs/models/*.tar.bz2  android/models/asr/
+mv /tmp/packs/voices/*.tar.bz2  android/models/voices/
+mv /tmp/packs/bergamot/*        android/models/bergamot/
+rm -rf /tmp/universal.apk /tmp/packs
+```
+
+`scripts/model-cache.sh save <serial>` does the same thing in one step (and
+`UNIVERSAL_PKG=com.universaltranslator.app.zhen` picks the zh-en build). The
+speech library and the VAD model aren't in a shipped APK — they are small
+enough (50 MB, 0.6 MB) to fetch, or copy `app/libs/` and the VAD from a checkout
+that has them.
+
+#### Restoring it
+
+```sh
+tar -C android -czf universal-models.tgz models    # once, to keep it somewhere safe
+tar -C android -xzf universal-models.tgz          # into a fresh checkout
+./gradlew assembleRelease -PbundleModel=true
+```
+
+None of these packs is required to build. Without the cache the build downloads
+what it can and fails at the fetch if it can't reach the host — the APK is never
+silently missing a pack it was asked to bundle. Without `-PbundleModel=true`
+none of it is needed: that is the lite build, and the phone downloads models on
+first use (or restores them from its model folder, Settings → Model folder).
+ML Kit's per-language translation packs are downloaded by ML Kit on the phone,
+not by the build, so they are not part of this cache.
+
 ## Releases
 
 `.github/workflows/android-release.yml` builds on every push/PR that touches
