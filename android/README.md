@@ -130,6 +130,25 @@ copied, edited, re-transcribed and rolled back through its revision history.
     While words arrive, the newest few are brightest on the speaker's side;
     on the listener's side stand-in characters in *their* script flicker
     where the translation will be and resolve into it when it lands.
+  - **Two phones (Bump)**: when each person has their own phone and their own
+    earphones, conversation settings offers *Two phones*. Both phones tap
+    **Start bump** and are knocked together once: each phone feels the jolt on
+    its accelerometer, reports it to a small relay
+    (`wss://bump.fr1.x0t.cc/ws`), and the relay pairs the two that knocked at
+    the same moment — no code, no QR, nothing typed, and it works with the
+    screens off. (If location was already allowed for something else, a
+    location rounded to about a kilometre goes with the bump as a matching
+    hint; the app never asks for it.) After that each phone runs its own
+    conversation as usual — its own microphone, its own speech model — and
+    sends each finished turn (`{"t":"turn","text":…,"lang":…}`) to the other.
+    A turn that arrives is shown labelled with the language it was spoken in,
+    translated into the wearer's language on the phone, and read out through
+    the normal voice path, so it lands in that person's own Bluetooth
+    earphones. Nothing moves on its own: **Cancel** leaves the wait, **Stop**
+    ends the conversation on both phones, a dropped link shows *the other
+    phone disconnected* with a **Start bump** button to pair again, and there
+    are no silent retries. The pair follows the usual engine rule (an
+    East-Asian side gets Auto Asian; everything else Whisper turbo).
   - **Thinking pause** (conversation settings; Off / 3 / 5 / 8 s, default
     5): a turn that stops mid-sentence — no sentence-ending punctuation, an
     ellipsis, or a last word like "and" / 然后 — is held open instead of
