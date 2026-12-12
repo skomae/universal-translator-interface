@@ -58,6 +58,10 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_TTS_BENCH = "ttsbench"
         /** Debug-only extra: `--es layout transcript` starts in the transcript layout. */
         const val EXTRA_LAYOUT = "layout"
+        /** Debug-only extra: `--es bumpserver ws://host:port/ws` pairs through a test relay. */
+        const val EXTRA_BUMP_SERVER = "bumpserver"
+        /** Debug-only extra: `--ez bump true` starts a two-phone session at launch (no tapping). */
+        const val EXTRA_BUMP = "bump"
         /** This fork translates into English: the reader's side is fixed. */
         const val MY_LANGUAGE = "en"
     }
@@ -98,6 +102,8 @@ class MainActivity : ComponentActivity() {
             val name = intent?.getStringExtra(EXTRA_AUDIO_DIR).orEmpty()
             getExternalFilesDir(null)?.let { root -> conversation.runAudioTests(java.io.File(root, name)) }
         }
+        // ... and `--es bumpserver ws://10.0.2.2:8080/ws` pairs through a local test relay.
+        if (BuildConfig.DEBUG) conversation.setBumpServer(intent?.getStringExtra(EXTRA_BUMP_SERVER))
         // ... and `--es layout transcript` shows the other conversation layout, for photographs.
         if (BuildConfig.DEBUG) {
             intent?.getStringExtra(EXTRA_LAYOUT)?.let { name ->
@@ -153,6 +159,12 @@ class MainActivity : ComponentActivity() {
                     ConversationScreen(conversation, host, app.glasses)
                 }
             }
+        }
+        // ... and `--ez bump true` joins the bump pool at launch, for testing with the
+        // screen shut (nothing can be tapped on a closed clamshell).
+        if (BuildConfig.DEBUG && intent?.getBooleanExtra(EXTRA_BUMP, false) == true) {
+            openConversation()
+            conversation.startBump()
         }
         // A foldable reports a hinge (a folding feature) only while unfolded.
         lifecycleScope.launch {
