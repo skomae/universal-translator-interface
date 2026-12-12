@@ -2,7 +2,6 @@ package com.voicepad.app
 
 import android.app.Application
 import com.voicepad.app.conversation.ConversationController
-import com.voicepad.app.data.NoteRetention
 import com.voicepad.app.data.NoteStore
 import com.voicepad.app.glasses.GlassesController
 import com.voicepad.app.speech.SpeechOutput
@@ -38,9 +37,10 @@ class VoicePadApplication : Application() {
         // (ML Kit's translation packs included) and copy up anything installed
         // since the folder was chosen.
         startup.launch {
-            // Retention first, so a chosen limit applies from the moment the app
-            // opens; off (the default) deletes nothing.
-            runCatching { host.store.cleanupExpired(NoteRetention.load(this@VoicePadApplication).days) }
+            // Retention first, so the chosen age applies from the moment the app
+            // opens; off (the default) deletes nothing. Only the recordings go:
+            // every note and its transcript stays.
+            runCatching { host.sweepAudioRetention() }
             runCatching { MlKitTranslationModels.restore(this@VoicePadApplication) }
             runCatching { ModelFolder.get(this@VoicePadApplication).saveAll() }
         }
