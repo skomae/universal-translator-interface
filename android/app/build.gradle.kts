@@ -1,4 +1,5 @@
 import java.net.URI
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
@@ -10,6 +11,99 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+// ---------------------------------------------------------------------------
+// Model artifacts: one gitignored local cache, never the repository
+// ---------------------------------------------------------------------------
+// A bundled build ships ~975 MB of model packs — the sherpa-onnx ASR archives,
+// the two TTS voices, the Bergamot zh<->en NMT models — plus the 52 MB
+// sherpa-onnx AAR library (1.6 GB of packs with whisper turbo). None of it is committed (see .gitignore): the
+// repository stays small, and -PbundleModel=true fetches it at build time.
+//
+// Fetching it again for every clean tree is the expensive half: the packs come
+// from GitHub Releases and Mozilla's storage bucket, both unreachable on a
+// China network, and a cold fetch is a gigabyte on a phone tether. So every
+// fetch lands in a local cache first and the build takes the file from there:
+//
+//   models/asr/<archive>.tar.bz2      ASR archives   -> assets/models/
+//   models/voices/<archive>.tar.bz2   TTS voices     -> assets/voices/
+//   models/bergamot/<name>            Bergamot NMT   -> assets/bergamot/
+//   models/vad/silero_vad.onnx        VAD            -> assets/
+//   models/libs/sherpa-onnx-*.aar     speech library -> app/libs/
+//
+// A file already cached is hard-linked into the asset dir (copied across
+// volumes), so a fresh worktree, `git clean -xdf` or a deleted APK costs no
+// download. Share one cache between checkouts with -PmodelCache=/path/to/models
+// or UNIVERSAL_MODEL_CACHE=/path/to/models.
+//
+// None of it is required to build. A build that doesn't ask for bundled packs
+// (the default, and the lite APK CI publishes) never touches any of it; with
+// -PbundleModel=true a pack that is neither cached nor downloadable fails the
+// fetch rather than shipping an APK that lies about being offline-capable.
+// Only the sherpa-onnx AAR is needed to compile at all.
+val modelCache: File = run {
+    val override = (findProperty("modelCache") as String?) ?: System.getenv("UNIVERSAL_MODEL_CACHE")
+    if (override.isNullOrBlank()) rootProject.file("models")
+    else File(override).let { if (it.isAbsolute) it else rootProject.file(it.path) }
+}
+
+/**
+ * Places [cacheFile] at [dest]: a hard link when the volume allows one (same
+ * filesystem, so 1.2 GB of packs costs no second copy), else a copy. False when
+ * the cache has nothing for it, so the caller fetches.
+ */
+fun fromCache(cacheFile: File, dest: File): Boolean {
+    if (!cacheFile.isFile || cacheFile.length() == 0L) return false
+    dest.parentFile.mkdirs()
+    val tmp = File(dest.path + ".part")
+    tmp.delete()
+    val linked = runCatching { Files.createLink(tmp.toPath(), cacheFile.toPath()) }.isSuccess
+    if (!linked) cacheFile.copyTo(tmp, overwrite = true)
+    check(tmp.length() == cacheFile.length()) { "Short copy of ${cacheFile.name} into ${dest.path}" }
+    return tmp.renameTo(dest) || tmp.copyTo(dest, overwrite = true).let { tmp.delete(); true }
+}
+
+/** Downloads [url] to [file] via a `.part` sibling, so a killed build leaves nothing half-written. */
+fun download(url: String, file: File, gzip: Boolean = false) {
+    file.parentFile.mkdirs()
+    val tmp = File(file.path + ".part")
+    logger.lifecycle("Downloading $url")
+    tmp.delete()
+    try {
+        URI(url).toURL().openStream().use { input ->
+            if (gzip) GZIPInputStream(input).use { gz -> tmp.outputStream().use { gz.copyTo(it) } }
+            else input.use { src -> tmp.outputStream().use { src.copyTo(it) } }
+        }
+        check(tmp.length() > 0L) { "$url returned an empty file" }
+        check(tmp.renameTo(file) || tmp.copyTo(file, overwrite = true).let { tmp.delete(); true }) {
+            "Could not write ${file.path}"
+        }
+    } catch (e: Throwable) {
+        tmp.delete()
+        throw e
+    }
+}
+
+/**
+ * Puts [url]'s contents at [dest], going through the local model cache: cached
+ * copy first (no network), otherwise download once into the cache, then link it
+ * into place. A cache directory that cannot be written to only skips the
+ * caching, not the download.
+ */
+fun provision(url: String, cacheFile: File, dest: File, gzip: Boolean = false) {
+    if (fromCache(cacheFile, dest)) {
+        logger.lifecycle("${dest.name} from local model cache (${cacheFile.parent})")
+        return
+    }
+    val dir = cacheFile.parentFile
+    if (!(dir.mkdirs() || dir.isDirectory) || !dir.canWrite()) {
+        logger.warn("Model cache $dir is not writable; downloading ${dest.name} without caching it")
+        download(url, dest, gzip)
+        return
+    }
+    download(url, cacheFile, gzip)
+    check(fromCache(cacheFile, dest)) { "Could not place ${dest.path} from ${cacheFile.path}" }
+}
+
 // sherpa-onnx (on-device Whisper / Parakeet) ships as an AAR on GitHub
 // Releases rather than Maven, so fetch it once into app/libs.
 val sherpaOnnxVersion = "2.0.3"
@@ -19,14 +113,13 @@ val downloadSherpaOnnx by tasks.registering {
     description = "Downloads the sherpa-onnx Android library."
     val target = sherpaOnnxAar.asFile
     outputs.file(target)
-    onlyIf { !target.exists() }
+    onlyIf { target.length() == 0L }
     doLast {
-        target.parentFile.mkdirs()
-        val url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$sherpaOnnxVersion/sherpa-onnx-$sherpaOnnxVersion.aar"
-        logger.lifecycle("Downloading $url")
-        val tmp = File(target.path + ".part")
-        URI(url).toURL().openStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
-        tmp.renameTo(target)
+        provision(
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$sherpaOnnxVersion/sherpa-onnx-$sherpaOnnxVersion.aar",
+            File(modelCache, "libs/sherpa-onnx-$sherpaOnnxVersion.aar"),
+            target,
+        )
     }
 }
 
@@ -37,14 +130,13 @@ val downloadSileroVad by tasks.registering {
     description = "Downloads the Silero VAD model into assets."
     val target = sileroVad.asFile
     outputs.file(target)
-    onlyIf { !target.exists() }
+    onlyIf { target.length() == 0L }
     doLast {
-        target.parentFile.mkdirs()
-        val url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"
-        logger.lifecycle("Downloading $url")
-        val tmp = File(target.path + ".part")
-        URI(url).toURL().openStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
-        tmp.renameTo(target)
+        provision(
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+            File(modelCache, "vad/silero_vad.onnx"),
+            target,
+        )
     }
 }
 
@@ -54,7 +146,8 @@ val downloadSileroVad by tasks.registering {
 // predominant use case. Universal (all-languages) mode still downloads
 // Whisper turbo on first use. Only fetched when -PbundleModel=true is passed
 // (CI does); local debug builds stay small and quick, and install() falls back
-// to the download URL when the asset is absent.
+// to the download URL when the asset is absent. Fetched archives are kept in
+// the local model cache (models/asr/), so a rebuild never downloads them again.
 val bundleAsrModel = (findProperty("bundleModel") as String?)?.toBoolean() ?: false
 // -PbundleUniversal=true also bundles Whisper turbo so universal (all-languages)
 // mode is offline too; the plain full APK bundles only the zh<->en pair.
@@ -70,17 +163,16 @@ val downloadBundledAsrModel by tasks.registering {
         layout.projectDirectory.file("src/main/assets/models/$it").asFile
     }
     outputs.files(targets)
-    onlyIf { bundleAsrModel && targets.any { !it.exists() } }
+    onlyIf { bundleAsrModel && targets.any { it.length() == 0L } }
     doLast {
         for (archive in bundledAsrArchives) {
             val target = File(layout.projectDirectory.asFile, "src/main/assets/models/$archive")
-            if (target.exists()) continue
-            target.parentFile.mkdirs()
-            val url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$archive"
-            logger.lifecycle("Downloading $url")
-            val tmp = File(target.path + ".part")
-            URI(url).toURL().openStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
-            tmp.renameTo(target)
+            if (target.length() > 0L) continue
+            provision(
+                "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$archive",
+                File(modelCache, "asr/$archive"),
+                target,
+            )
         }
     }
 }
@@ -101,17 +193,16 @@ val downloadBundledVoices by tasks.registering {
         layout.projectDirectory.file("src/main/assets/voices/$it").asFile
     }
     outputs.files(targets)
-    onlyIf { bundleAsrModel && targets.any { !it.exists() } }
+    onlyIf { bundleAsrModel && targets.any { it.length() == 0L } }
     doLast {
         for (archive in bundledVoiceArchives) {
             val target = File(layout.projectDirectory.asFile, "src/main/assets/voices/$archive")
-            if (target.exists()) continue
-            target.parentFile.mkdirs()
-            val url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$archive"
-            logger.lifecycle("Downloading $url")
-            val tmp = File(target.path + ".part")
-            URI(url).toURL().openStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
-            tmp.renameTo(target)
+            if (target.length() > 0L) continue
+            provision(
+                "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$archive",
+                File(modelCache, "voices/$archive"),
+                target,
+            )
         }
     }
 }
@@ -119,9 +210,9 @@ val downloadBundledVoices by tasks.registering {
 // Bergamot (Marian) NMT models for fully-offline Chinese <-> English. ~121 MB
 // uncompressed, so they're fetched only when -PbundleModel=true (CI does); local
 // debug builds stay small and the runtime falls back to ML Kit when the asset
-// is absent. Files are copied from /tmp/bergamot/models when present, else
-// downloaded from the Mozilla translations registry (URLs/sha256 from
-// fetch_models.py); two config YAMLs are written alongside them.
+// is absent. The decompressed files are kept in the local model cache
+// (models/bergamot/) so they're downloaded and gunzipped once, and the two
+// config YAMLs are written alongside them in assets.
 val bundledBergamotDir = layout.projectDirectory.dir("src/main/assets/bergamot")
 
 val bergamotConfigEnzh = """
@@ -192,8 +283,8 @@ val downloadBundledBergamotModels by tasks.registering {
     onlyIf { bundleAsrModel }
     doLast {
         target.mkdirs()
-        val local = File("/tmp/bergamot/models")
-        // name -> download URL (each .gz is decompressed into the asset).
+        // name -> download URL (each .gz is decompressed into the cache, then
+        // hard-linked into the asset dir).
         val files = mapOf(
             "model.enzh.intgemm.alphas.bin" to "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-zh/cjk_split_vocab_e3B-g-FeQSyTW33DUj2Btw/exported/model.enzh.intgemm.alphas.bin.gz",
             "srcvocab.enzh.spm" to "https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/models/en-zh/cjk_split_vocab_e3B-g-FeQSyTW33DUj2Btw/exported/srcvocab.enzh.spm.gz",
@@ -211,18 +302,17 @@ val downloadBundledBergamotModels by tasks.registering {
         )
         for ((name, url) in files) {
             val dest = File(target, name)
-            if (dest.exists() && dest.length() > 0) continue
-            val localFile = File(local, name)
-            if (localFile.exists()) {
-                logger.lifecycle("Copying $name from $local")
-                localFile.copyTo(dest, overwrite = true)
-            } else {
-                logger.lifecycle("Downloading $url")
-                val tmp = File(dest.path + ".gz.part")
-                URI(url).toURL().openStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
-                GZIPInputStream(tmp.inputStream()).use { gz -> dest.outputStream().use { gz.copyTo(it) } }
-                tmp.delete()
+            if (dest.length() > 0L) continue
+            val cached = File(modelCache, "bergamot/$name")
+            // A cached copy with the wrong hash is a partial or stale export from
+            // the registry: drop it and fetch again rather than ship it.
+            hashes[name]?.let { expected ->
+                if (cached.isFile && sha256(cached) != expected) {
+                    logger.warn("Dropping cached $name: sha256 does not match the registry")
+                    cached.delete()
+                }
             }
+            provision(url, cached, dest, gzip = true)
             hashes[name]?.let { expected ->
                 check(sha256(dest) == expected) { "Hash mismatch for $name: expected $expected, got ${sha256(dest)}" }
             }
@@ -233,6 +323,29 @@ val downloadBundledBergamotModels by tasks.registering {
 }
 
 tasks.named("preBuild") { dependsOn(downloadSherpaOnnx, downloadSileroVad, downloadBundledAsrModel, downloadBundledVoices, downloadBundledBergamotModels) }
+
+/**
+ * What the local model cache holds, and what a bundleModel build would have to
+ * fetch. Prints only — use it before a from-scratch build to see whether it is
+ * going to spend 1.2 GB of bandwidth: `cd android && ./gradlew -q listModelCache`.
+ */
+val listModelCache by tasks.registering {
+    description = "Lists the model packs in the local cache and what is still missing."
+    group = "help"
+    val cache = modelCache
+    val assetDirs = listOf("models", "voices", "bergamot").map { layout.projectDirectory.dir("src/main/assets/$it").asFile }
+    doLast {
+        println("Model cache: ${cache.path}" + if (cache.isDirectory) "" else " (absent: every bundled pack is downloaded)")
+        val files = if (cache.isDirectory) {
+            cache.walkTopDown().filter { it.isFile && !it.name.endsWith(".part") }.sortedBy { it.path }.toList()
+        } else emptyList()
+        if (files.isEmpty()) println("  nothing cached yet")
+        files.forEach { println("  %7.1f MB  %s".format(it.length() / 1048576.0, it.relativeTo(cache).path)) }
+        // What the assets on hand already satisfy, so a build can be predicted.
+        val linked = assetDirs.filter { it.isDirectory }.sumOf { dir -> dir.walkTopDown().count { it.isFile } }
+        println("Assets on hand: $linked file(s) under app/src/main/assets/{models,voices,bergamot}")
+    }
+}
 
 // Release signing comes from environment variables (set by CI from repo
 // secrets). Without them the release build falls back to the debug key.
