@@ -241,16 +241,16 @@
     <string name="cd_pause_translating">暂停翻译</string>
 
     <string name="settings_history_title">对话历史</string>
-    <string name="settings_retention_title">保留对话</string>
+    <string name="settings_retention_title">保留录音</string>
     <string name="retention_off">关闭</string>
-    <string name="retention_day">1 天</string>
-    <string name="retention_week">1 周</string>
-    <string name="retention_month">1 个月</string>
-    <string name="retention_year">1 年</string>
-    <string name="retention_custom">自定义</string>
-    <string name="settings_retention_days">天数</string>
-    <string name="settings_retention_hint_off">关闭：永不删除。</string>
-    <string name="settings_retention_hint_on">打开应用时会删除较旧的对话，包括音频。星标对话永久保留；仅置顶不算保留。</string>
+    <string name="retention_now">立即</string>
+    <string name="retention_hour_1">1 小时</string>
+    <string name="retention_hour_3">3 小时</string>
+    <string name="retention_hour_24">1 天</string>
+    <string name="retention_day_7">1 周</string>
+    <string name="retention_day_30">1 个月</string>
+    <string name="settings_retention_hint_off">关闭：保留全部录音。</string>
+    <string name="settings_retention_hint_on">超过此时间的录音会自动删除，文字永久保留。置顶和星标的对话保留录音。</string>
     <string name="settings_clear_screen_hint">只清空当前屏幕上的内容；历史记录中保存的仍会保留。</string>
     <string name="settings_version">版本 %1$s</string>
 
@@ -272,8 +272,8 @@
     <string name="history_empty_hint">你翻译的一切都保存在这台手机上。</string>
     <string name="history_today">今天 %1$s</string>
     <string name="history_yesterday">昨天 %1$s</string>
-    <string name="cd_star_off">星标这段对话，清理时会保留。</string>
-    <string name="cd_star_on">已加星标：永久保留。点按取消星标。</string>
+    <string name="cd_star_off">星标这段对话，保留它的录音。</string>
+    <string name="cd_star_on">已加星标：保留录音。点按取消星标。</string>
     <string name="cd_pause">暂停</string>
     <string name="cd_play_recording">播放录音</string>
     <string name="cd_back">返回</string>

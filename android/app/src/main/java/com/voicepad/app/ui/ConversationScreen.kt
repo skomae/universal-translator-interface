@@ -37,7 +37,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -77,7 +76,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -108,7 +106,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -130,6 +127,7 @@ import com.voicepad.app.conversation.SpeakerRef
 import com.voicepad.app.conversation.SpeakerSource
 import com.voicepad.app.conversation.Stage
 import com.voicepad.app.conversation.Turn
+import com.voicepad.app.data.AudioRetention
 import com.voicepad.app.data.NoteRetention
 import com.voicepad.app.data.NoteStore
 import com.voicepad.app.glasses.GlassesController
@@ -2093,65 +2091,49 @@ private fun glassesScopeDescription(scope: GlassesScope): Int = when (scope) {
 
 
 /**
- * How long conversations are kept.
+ * How long a conversation keeps its recording.
  *
- * The cleanup runs when the app starts and the moment this changes, so choosing
- * a limit takes effect at once. Starred conversations are the one thing it
- * never removes; the default (Off) removes nothing.
+ * Only the audio goes: the note, its transcript and its translations are kept
+ * for good, whatever is chosen here. The sweep runs when the app opens, at the
+ * end of a session and every so often while it is open, so an age takes effect
+ * at once; the default (Off) deletes nothing. Pinned and starred conversations
+ * keep their recording too.
  */
 @Composable
 private fun RetentionSection(store: NoteStore, muted: androidx.compose.ui.graphics.Color) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var config by remember { mutableStateOf(NoteRetention.load(context)) }
-    var customText by remember { mutableStateOf(config.customDays.toString()) }
-    val apply: (NoteRetention.Config) -> Unit = { next ->
-        config = next
+    var age by remember { mutableStateOf(NoteRetention.load(context)) }
+    val apply: (AudioRetention.Age) -> Unit = { next ->
+        age = next
         NoteRetention.save(context, next)
-        scope.launch { withContext(Dispatchers.IO) { store.cleanupExpired(next.days) } }
+        scope.launch { withContext(Dispatchers.IO) { store.deleteAgedAudio(next) } }
     }
     Text(stringResource(R.string.settings_retention_title), modifier = Modifier.padding(top = 6.dp))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        NoteRetention.Preset.entries.forEach { preset ->
+        AudioRetention.Age.entries.forEach { candidate ->
             FilterChip(
-                selected = config.preset == preset,
-                onClick = { apply(config.copy(preset = preset)) },
-                label = { Text(stringResource(retentionPresetLabel(preset))) },
-            )
-        }
-    }
-    if (config.preset == NoteRetention.Preset.CUSTOM) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-            OutlinedTextField(
-                value = customText,
-                onValueChange = { text ->
-                    val digits = text.filter(Char::isDigit).take(5)
-                    customText = digits
-                    digits.toLongOrNull()?.let { days ->
-                        apply(config.copy(customDays = days.coerceIn(NoteRetention.MIN_CUSTOM_DAYS, NoteRetention.MAX_CUSTOM_DAYS)))
-                    }
-                },
-                label = { Text(stringResource(R.string.settings_retention_days)) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.width(140.dp),
+                selected = age == candidate,
+                onClick = { apply(candidate) },
+                label = { Text(stringResource(retentionAgeLabel(candidate))) },
             )
         }
     }
     Text(
-        stringResource(if (config.days == null) R.string.settings_retention_hint_off else R.string.settings_retention_hint_on),
+        stringResource(if (age == AudioRetention.Age.OFF) R.string.settings_retention_hint_off else R.string.settings_retention_hint_on),
         style = MaterialTheme.typography.bodySmall, color = muted,
     )
 }
 
 @StringRes
-private fun retentionPresetLabel(preset: NoteRetention.Preset): Int = when (preset) {
-    NoteRetention.Preset.OFF -> R.string.retention_off
-    NoteRetention.Preset.DAY -> R.string.retention_day
-    NoteRetention.Preset.WEEK -> R.string.retention_week
-    NoteRetention.Preset.MONTH -> R.string.retention_month
-    NoteRetention.Preset.YEAR -> R.string.retention_year
-    NoteRetention.Preset.CUSTOM -> R.string.retention_custom
+private fun retentionAgeLabel(age: AudioRetention.Age): Int = when (age) {
+    AudioRetention.Age.OFF -> R.string.retention_off
+    AudioRetention.Age.NOW -> R.string.retention_now
+    AudioRetention.Age.HOURS_1 -> R.string.retention_hour_1
+    AudioRetention.Age.HOURS_3 -> R.string.retention_hour_3
+    AudioRetention.Age.HOURS_24 -> R.string.retention_hour_24
+    AudioRetention.Age.DAYS_7 -> R.string.retention_day_7
+    AudioRetention.Age.DAYS_30 -> R.string.retention_day_30
 }
 
 

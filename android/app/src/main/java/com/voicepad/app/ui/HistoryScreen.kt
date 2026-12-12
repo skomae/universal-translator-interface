@@ -169,7 +169,7 @@ private fun HistoryRow(note: Note, onOpen: () -> Unit, onToggleStar: () -> Unit)
                     color = muted,
                 )
             }
-            // Starring is the one promise cleanup respects: starred conversations are kept for good.
+            // Starring keeps this conversation's recording when retention deletes the rest.
             IconButton(onClick = onToggleStar, modifier = Modifier.size(40.dp)) {
                 Icon(
                     if (note.starred) Icons.Default.Star else Icons.Default.StarBorder,
@@ -219,7 +219,8 @@ private fun HistoryDetail(note: Note, audio: File?, onBack: () -> Unit) {
                     )
                 }
             }
-            if (audio != null) AudioPlayButton(audio)
+            // Retention may have taken the recording while this screen was open.
+            if (audio?.exists() == true) AudioPlayButton(audio)
         }
         val listState = rememberLazyListState()
         // Open on the newest words. A transcript shorter than the screen starts at the top
