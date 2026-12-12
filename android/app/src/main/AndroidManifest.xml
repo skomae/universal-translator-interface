@@ -76,6 +76,6 @@
         <service
             android:name=".conversation.ConversationService"
             android:exported="false"
-            android:foregroundServiceType="microphone" />
+            android:foregroundServiceType="microphone|shortService" />
     </application>
 </manifest>

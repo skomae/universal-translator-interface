@@ -32,6 +32,7 @@ asr/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2
 asr/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2
 voices/vits-melo-tts-zh_en.tar.bz2
 voices/kitten-nano-en-v0_8-int8.tar.bz2
+voices/lexicon-en-us.txt
 bergamot/model.enzh.intgemm.alphas.bin
 bergamot/model.zhen.intgemm.alphas.bin
 bergamot/srcvocab.enzh.spm
@@ -125,6 +126,7 @@ save() {
     for f in "$tmp"/packs/*; do
         [ -f "$f" ] || continue
         case $(basename "$f") in
+            lexicon-en-us.txt) mv -f "$f" "$CACHE/voices/" ;;
             config.*.yml) continue ;;   # the build writes these itself
             *.tar.bz2) continue ;;
             *) mv -f "$f" "$CACHE/bergamot/" ;;
