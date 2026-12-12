@@ -1,6 +1,7 @@
 package com.voicepad.app.conversation
 
 import com.voicepad.app.audio.InputDeviceNaming
+import com.voicepad.app.transcription.CapabilityTier
 import com.voicepad.app.transcription.EngineChoice
 import com.voicepad.app.transcription.Romanizer
 import org.junit.Assert.assertEquals
@@ -296,5 +297,98 @@ class PinyinDisplayTest {
 
     @Test fun englishGetsNone() {
         assertNull(romanizer.mandarinPinyin("See you at six.", "en"))
+    }
+}
+
+class BumpEngineTest {
+    private val none = emptySet<EngineChoice>()
+
+    @Test fun anEastAsianSideTakesTheAutoAsianPipeline() {
+        assertEquals(EngineChoice.AUTO_ASIAN, BumpEngine.forPair("en", "zh", setOf(EngineChoice.AUTO_ASIAN)))
+        assertEquals(EngineChoice.AUTO_ASIAN, BumpEngine.forPair("zh", "en", setOf(EngineChoice.AUTO_ASIAN, EngineChoice.WHISPER_TURBO)))
+        assertEquals(EngineChoice.AUTO_ASIAN, BumpEngine.forPair("ja", "ko", setOf(EngineChoice.AUTO_ASIAN)))
+    }
+
+    @Test fun senseVoiceAloneIsEnoughForAnEastAsianPairWithoutEnglish() {
+        assertEquals(EngineChoice.SENSE_VOICE, BumpEngine.forPair("zh", "ja", setOf(EngineChoice.SENSE_VOICE)))
+        assertEquals(EngineChoice.SENSE_VOICE, BumpEngine.forPair("en", "zh", setOf(EngineChoice.SENSE_VOICE)))
+    }
+
+    @Test fun anEastAsianSideWithAWesternOneNeedsWhisper() {
+        // SenseVoice doesn't hear Spanish and Auto Asian doesn't either: turbo is the one that hears both.
+        assertEquals(EngineChoice.WHISPER_TURBO, BumpEngine.forPair("zh", "es", setOf(EngineChoice.AUTO_ASIAN, EngineChoice.WHISPER_TURBO)))
+    }
+
+    @Test fun everythingElseIsWhisperTurbo() {
+        assertEquals(EngineChoice.WHISPER_TURBO, BumpEngine.forPair("en", "es", setOf(EngineChoice.WHISPER_TURBO)))
+        assertEquals(EngineChoice.WHISPER_TURBO, BumpEngine.forPair("fr", "de", setOf(EngineChoice.WHISPER_TURBO, EngineChoice.PARAKEET_V3)))
+    }
+
+    @Test fun nothingInstalledMeansNothingIsSwitched() {
+        // No 560 MB download starting mid-conversation: the phone keeps its model.
+        assertNull(BumpEngine.forPair("en", "zh", none))
+        assertNull(BumpEngine.forPair("en", "es", setOf(EngineChoice.PARAKEET_V3)))
+    }
+
+    @Test fun liteIsAlwaysSenseVoice() {
+        assertEquals(EngineChoice.SENSE_VOICE, BumpEngine.forPair("en", "zh", setOf(EngineChoice.AUTO_ASIAN), CapabilityTier.LITE))
+        assertEquals(EngineChoice.SENSE_VOICE, BumpEngine.forPair("en", "es", none, CapabilityTier.LITE))
+    }
+}
+
+class BumpTurnsTest {
+    private fun peerTurn(language: String, text: String) =
+        Turn(7, 1, SpeakerRef(SpeakerSource.PEER, 1), language, text, target = "en", start = 0, end = 0)
+
+    @Test fun aLanguageIsTranslatedUnlessItIsAlreadyTheReaders() {
+        assertTrue(BumpTurns.wantsTranslation("zh", "en"))
+        assertFalse(BumpTurns.wantsTranslation("en", "en"))
+        // A turn that forgot to say what language it was is translated and see.
+        assertTrue(BumpTurns.wantsTranslation(null, "en"))
+        assertTrue(BumpTurns.wantsTranslation("  ", "en"))
+    }
+
+    @Test fun writtenChineseIsNotTranslatedIntoCantonese() {
+        assertFalse(BumpTurns.wantsTranslation("yue", "zh"))
+        assertFalse(BumpTurns.wantsTranslation("zh", "yue"))
+        assertTrue(BumpTurns.wantsTranslation("yue", "en"))
+    }
+
+    @Test fun aTurnTheOtherPhoneGrewStaysOneLine() {
+        val previous = peerTurn("zh", "你好")
+        assertTrue(BumpTurns.continues(previous, 1_000, "你好，今天怎么样？", "zh", nowMs = 5_000))
+    }
+
+    @Test fun aNewTurnIsANewLine() {
+        val previous = peerTurn("zh", "你好")
+        // Different words: a new line.
+        assertFalse(BumpTurns.continues(previous, 1_000, "谢谢", "zh", nowMs = 5_000))
+        // Same words again: it's a repeat, not a growth.
+        assertFalse(BumpTurns.continues(previous, 1_000, "你好", "zh", nowMs = 5_000))
+        // Another language: a new line even if the text looks like a prefix.
+        assertFalse(BumpTurns.continues(previous, 1_000, "你好吗", "ja", nowMs = 5_000))
+        // Long after: a new line, not a growth.
+        assertFalse(BumpTurns.continues(previous, 1_000, "你好，今天怎么样？", "zh", nowMs = 1_000 + BumpTurns.MERGE_WINDOW_MS + 1))
+        // Our own line is never grown by the other phone's.
+        val ours = Turn(8, 1, SpeakerRef(SpeakerSource.VOICE, 0), "zh", "你好", target = "en", start = 0, end = 0)
+        assertFalse(BumpTurns.continues(ours, 1_000, "你好，今天怎么样？", "zh", nowMs = 5_000))
+        assertFalse(BumpTurns.continues(null, 0L, "你好，今天怎么样？", "zh", nowMs = 5_000))
+    }
+}
+
+class BumpLabelsTest {
+    @Test fun aTurnSaysTheLanguageItWasSpokenInNeverYouOrThem() {
+        val theirs = Turn(3, 1, SpeakerRef(SpeakerSource.PEER, 1), "zh", "你好", target = "en", start = 0, end = 0)
+        // On two phones, "you" and "them" depend on whose phone is in whose hand.
+        assertFalse(ConversationController.speakerLabel(theirs, ConversationMode.BUMP).contains("Speaker"))
+        assertEquals(LanguageNames.label("zh"), ConversationController.speakerLabel(theirs, ConversationMode.BUMP))
+        assertEquals("中文", ConversationController.speakerLabel(SpeakerRef(SpeakerSource.PEER, 1), "zh"))
+    }
+
+    @Test fun bumpIsASeparateExplicitMode() {
+        assertEquals("Two phones", ConversationMode.BUMP.label)
+        assertEquals(3, ConversationMode.entries.size)
+        // A fresh install still starts under the universal rule.
+        assertEquals(ConversationMode.UNIVERSAL, ConversationController.Settings().mode)
     }
 }
