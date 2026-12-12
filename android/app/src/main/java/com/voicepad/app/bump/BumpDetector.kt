@@ -47,6 +47,17 @@ class BumpDetector(
         return Jolt(atMs, magnitude)
     }
 
+    /**
+     * A knock that didn't happen: [strength] m/s² above the baseline, fed through
+     * exactly the same test as a real sample so the threshold and the debounce
+     * still decide. Debug builds only (see `MainActivity`'s `--es bumpfire`): one
+     * phone can then play both parts in a live integration test.
+     */
+    fun synthetic(strength: Float, atMs: Long): Jolt? = onSample(baseline + strength, atMs)
+
+    /** The baseline this detector is tracking, for tests and logs (m/s²). */
+    val restingBaseline: Float get() = baseline
+
     /** Forget the debounce (a new session starts clean). */
     fun reset() {
         lastJoltAt = Long.MIN_VALUE

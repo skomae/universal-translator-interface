@@ -59,6 +59,17 @@ class BumpSensor(private val context: Context) {
     }
 
     /**
+     * A synthetic knock of [strength] m/s² above rest, through the detector a real
+     * accelerometer spike goes through — same threshold, same debounce — and then
+     * the same callback. Debug builds only. Returns the jolt if one was recognised.
+     */
+    fun inject(strength: Float): BumpDetector.Jolt? {
+        val jolt = detector.synthetic(strength, System.currentTimeMillis()) ?: return null
+        onJolt?.invoke(jolt)
+        return jolt
+    }
+
+    /**
      * Where the phone is, rounded to two decimals (~1 km), from the last fix any
      * app already got — no fix is requested, nothing is turned on. Null when
      * location isn't allowed or nothing is known.
