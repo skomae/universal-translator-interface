@@ -573,7 +573,14 @@ fun SecondScreenStage(conversation: ConversationController, modifier: Modifier =
     }
     val settings = state.settings
     val turns = (settings.secondScreen.quarterTurns + settings.secondRotation).mod(4)
-    when (settings.secondScreen) {
+    // On two phones there is no "their language" panel to fill — every turn arrives with
+    // the language it was spoken in — so the transcript is the only honest thing to show.
+    val layout = if (settings.mode == ConversationMode.BUMP) {
+        com.voicepad.app.conversation.SecondScreenLayout.TRANSCRIPT
+    } else {
+        settings.secondScreen
+    }
+    when (layout) {
         com.voicepad.app.conversation.SecondScreenLayout.TRANSCRIPT ->
             TranscriptPane(state, (settings.textSize * 0.6f).toInt().coerceAtLeast(16), modifier.quarterTurns(turns))
         else -> StagePane(

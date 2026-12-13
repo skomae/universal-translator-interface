@@ -227,7 +227,13 @@ class ConversationController(
         val stage: Stage get() = Stage.of(turns, live, working)
 
         /** A second built-in screen is showing their side, so this screen can be all yours. */
-        val theirsOnSecondScreen: Boolean get() = secondActive && settings.secondScreen.showsTheirs
+        /**
+         * The far side drawn on a second screen (the AYN Thor's lower one). Two-phone
+         * mode has no "their language" pane — its turns carry their own language — so
+         * there's nothing to put there.
+         */
+        val theirsOnSecondScreen: Boolean
+            get() = secondActive && settings.mode != ConversationMode.BUMP && settings.secondScreen.showsTheirs
     }
 
     companion object {
