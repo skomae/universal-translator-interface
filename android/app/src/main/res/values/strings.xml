@@ -89,12 +89,16 @@
     <string name="status_engine_missing_hint"> %1$s is a %2$s download.</string>
     <string name="status_translation_unavailable">Translation unavailable: %1$s</string>
     <string name="status_voice_model_downloading">Downloading voice model to tell speakers apart… %1$d%%</string>
+    <string name="status_voice_model_damaged">The voice model was damaged. Downloading it again… %1$d%%</string>
     <string name="status_voice_model_installing">Installing voice model to tell speakers apart… %1$d%%</string>
     <string name="status_loading_voice_model">Loading voice model…</string>
     <string name="status_voice_model_failed">Can\'t tell voices apart: %1$s</string>
     <string name="status_channels_identical">Your mic\'s channels carry the same sound, so speakers are told apart by voice instead.</string>
     <string name="status_voice_downloading">Downloading %1$s voice… %2$d%% (the phone\'s voice speaks meanwhile)</string>
     <string name="status_voice_installing">Installing %1$s voice… %2$d%% (the phone\'s voice speaks meanwhile)</string>
+    <string name="download_channel">Model downloads</string>
+    <string name="download_text">Downloading</string>
+    <string name="download_voice_model">Voice model</string>
     <string name="status_glasses_scanning">Looking for G1 glasses…</string>
     <string name="status_glasses_connecting">Connecting to %1$s…</string>
     <string name="status_glasses_not_found">No G1 glasses found: turn them on, and quit the Even Realities app.</string>

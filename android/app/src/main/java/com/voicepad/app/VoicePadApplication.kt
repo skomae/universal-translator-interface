@@ -2,6 +2,7 @@ package com.voicepad.app
 
 import android.app.Application
 import com.voicepad.app.conversation.ConversationController
+import com.voicepad.app.conversation.SpeakerEmbedder
 import com.voicepad.app.data.NoteStore
 import com.voicepad.app.glasses.GlassesController
 import com.voicepad.app.speech.SpeechOutput
@@ -28,6 +29,11 @@ class VoicePadApplication : Application() {
         super.onCreate()
         CrashLog.install(this)
         CrashGuard.init(this)
+        // A damaged voice model crashes the same way. The next load checks the file
+        // first, so only a crash after that is blamed on telling voices apart.
+        if (CrashGuard.Risky.VOICE_ID in CrashGuard.crashedDuring && SpeakerEmbedder.closedUnchecked(this)) {
+            CrashGuard.resolved(CrashGuard.Risky.VOICE_ID)
+        }
         DebugLog.init(this)
         host = TranslatorHost(this, NoteStore(filesDir))
         speech = SpeechOutput(this)

@@ -8,15 +8,18 @@ import com.k2fsa.sherpa.onnx.OfflineTtsKittenModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import com.voicepad.app.transcription.InstallSource
+import com.voicepad.app.transcription.ModelDownloads
 import com.voicepad.app.transcription.ModelArchivePaths
 import com.voicepad.app.transcription.ModelFolder
 import com.voicepad.app.transcription.TarBz2
+import com.voicepad.models.ModelSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Speech voices that run on the phone through sherpa-onnx. Each downloads
@@ -30,23 +33,33 @@ enum class LocalVoice(
     val sizeLabel: String,
     /** Languages this voice is used for (the others go to the phone's voice). */
     val languages: Set<String>,
+    /** The archive's exact size, and its SHA-256 where GitHub states one. */
+    val bytes: Long,
+    val sha256: String? = null,
 ) {
     /** KittenTTS nano v0.8 (int8): tiny and fast; needs its pronunciation dictionary. */
-    KITTEN_EN("kitten-nano-en-v0_8-int8", "Kitten (English)", "37 MB", setOf("en")),
+    KITTEN_EN(
+        "kitten-nano-en-v0_8-int8", "Kitten (English)", "37 MB", setOf("en"),
+        bytes = 31_220_690, sha256 = "6fa5be852612ce761094ba74ee6123b4fc4acfefa79bf64dc63acae4a83af2fd",
+    ),
 
     /**
      * MeloTTS Chinese + English. Its smaller int8 model in the archive fails
      * to load, so the full one is kept. Cantonese is written the same way as
      * Mandarin, so the same voice speaks yue.
      */
-    MELO_ZH("vits-melo-tts-zh_en", "MeloTTS (Chinese)", "167 MB", setOf("zh", "yue"));
+    MELO_ZH("vits-melo-tts-zh_en", "MeloTTS (Chinese)", "167 MB", setOf("zh", "yue"), bytes = 167_006_755);
 
-    val downloadUrl get() = "$BASE/$archive.tar.bz2"
+    val source get() = ModelSource("$BASE/$archive.tar.bz2", bytes, sha256)
 
     companion object {
         const val BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models"
         /** Kitten's English pronunciation dictionary, a separate download. */
-        const val ENGLISH_LEXICON_URL = "$BASE/lexicon-en-us.txt"
+        val ENGLISH_LEXICON = ModelSource(
+            "$BASE/lexicon-en-us.txt",
+            bytes = 6_305_773,
+            sha256 = "8b67ae549a465eee78f92ecb74644ad90c3c58ce65f19c68baf85878a10ef73a",
+        )
         /** The same dictionary inside the full build's APK. */
         const val ENGLISH_LEXICON_ASSET = "voices/lexicon-en-us.txt"
 
@@ -57,6 +70,9 @@ enum class LocalVoice(
 /** Downloads and unpacks local voices into app storage. */
 class LocalVoiceFiles(private val context: Context) {
     private val root = File(context.filesDir, "voices").apply { mkdirs() }
+    private val downloads = ModelDownloads.get(context)
+    /** One install per voice at a time. */
+    private val installing = ConcurrentHashMap<LocalVoice, Mutex>()
 
     fun directory(voice: LocalVoice) = File(root, voice.archive)
 
@@ -88,8 +104,15 @@ class LocalVoiceFiles(private val context: Context) {
      * before [progress] so the trailing-lambda call style keeps binding to
      * the progress callback.
      */
-    suspend fun install(voice: LocalVoice, onSource: (InstallSource) -> Unit = {}, progress: (Double) -> Unit) = withContext(Dispatchers.IO) {
-        if (isInstalled(voice)) return@withContext
+    suspend fun install(voice: LocalVoice, onSource: (InstallSource) -> Unit = {}, progress: (Double) -> Unit) =
+        installing.getOrPut(voice) { Mutex() }.withLock {
+            if (isInstalled(voice)) return@withLock
+            installFromBestSource(voice, onSource, progress)
+            // Installed another way, the start of an earlier download is no longer needed.
+            downloads.discard(voice.source)
+        }
+
+    private suspend fun installFromBestSource(voice: LocalVoice, onSource: (InstallSource) -> Unit, progress: (Double) -> Unit) = withContext(Dispatchers.IO) {
         val target = directory(voice)
         val folder = ModelFolder.get(context)
         // Unpacked by an older build that left the dictionary out.
@@ -125,7 +148,10 @@ class LocalVoiceFiles(private val context: Context) {
         target.mkdirs()
         val extra = if (voice == LocalVoice.KITTEN_EN) 0.15 else 0.0
         onSource(InstallSource.NETWORK)
-        download(voice.downloadUrl, { p -> progress(p * (1 - extra)) }) { input ->
+        downloads.fetchAndUnpack(voice.source, voice.displayName, { p -> progress(p * (1 - extra)) }) { input ->
+            // Runs again if the download has to start over.
+            target.deleteRecursively()
+            target.mkdirs()
             unpack(voice, target, input)
         }
         addDictionary(voice, target, onSource) { p -> progress(1 - extra + p * extra) }
@@ -189,7 +215,7 @@ class LocalVoiceFiles(private val context: Context) {
             bundled.use { write(it) }
         } else {
             onSource(InstallSource.NETWORK)
-            download(LocalVoice.ENGLISH_LEXICON_URL, progress, write)
+            downloads.fetchAndUnpack(LocalVoice.ENGLISH_LEXICON, voice.displayName, progress, write)
         }
         check(part.length() > 0L && part.renameTo(File(target, LEXICON))) { "Couldn't store the voice's dictionary." }
     }
@@ -222,33 +248,6 @@ class LocalVoiceFiles(private val context: Context) {
     /** Extracts the files [wanted] keeps from a `.tar.bz2` stream. */
     private suspend fun unpack(voice: LocalVoice, target: File, input: InputStream) =
         TarBz2.unpack(input, target) { path -> wanted(voice, path) }
-
-    private suspend fun download(url: String, progress: (Double) -> Unit, consume: suspend (InputStream) -> Unit) {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        connection.instanceFollowRedirects = true
-        connection.connectTimeout = 30_000
-        connection.readTimeout = 60_000
-        try {
-            check(connection.responseCode == 200) { "Voice download failed (HTTP ${connection.responseCode})." }
-            val total = connection.contentLengthLong
-            var read = 0L
-            var reported = 0L
-            val counting = object : java.io.FilterInputStream(connection.inputStream.buffered(1 shl 16)) {
-                override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also {
-                    if (it > 0) {
-                        read += it
-                        if (total > 0 && read - reported > 512 * 1024) {
-                            reported = read
-                            progress((read.toDouble() / total).coerceAtMost(0.999))
-                        }
-                    }
-                }
-            }
-            consume(counting)
-        } finally {
-            connection.disconnect()
-        }
-    }
 }
 
 /** What Kitten's dictionary is called once installed. */

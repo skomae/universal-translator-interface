@@ -14,7 +14,8 @@ copied, edited, re-transcribed and rolled back through its revision history.
   - Single models: Parakeet v2 (English), SenseVoice, Whisper tiny.en /
     base.en / small.en, Whisper small (multilingual), large-v3 turbo.
 
-  Each downloads once on first use. Recording starts immediately; text
+  Each downloads once on first use, and goes on where it stopped after a lost
+  connection or a closed app. Recording starts immediately; text
   catches up once the model is ready.
 - **First-run offline setup**: the first time the app opens with no models
   downloaded, it offers to pre-download the speech models you want (each
@@ -334,7 +335,9 @@ or only the first word reaches the app; the seed is dropped the moment real word
 arrive, and the caption view headlines only the newest sentence of it.
 
 The sherpa-onnx library (`app/libs/sherpa-onnx-2.0.3.aar`) is downloaded
-automatically from GitHub Releases on the first build.
+automatically from GitHub Releases on the first build, and so is the small
+library that downloads models on the phone (`app/libs/voicepad-models-0.2.0.aar`,
+checked against a pinned SHA-256).
 
 ### Model packs for local builds
 
@@ -355,6 +358,7 @@ android/models/                  # gitignored, never committed
   bergamot/<name>                zh<->en NMT     -> app/src/main/assets/bergamot/
   vad/silero_vad.onnx                             -> app/src/main/assets/
   libs/sherpa-onnx-2.0.3.aar                      -> app/libs/
+  libs/voicepad-models-0.2.0.aar                  -> app/libs/
 ```
 
 Keep it for three reasons:
@@ -366,8 +370,8 @@ Keep it for three reasons:
 - **A China network can't build without it.** `github.com` releases and
   `storage.googleapis.com` (Bergamot) are both unreachable there, so a checkout
   with no cache can't produce a bundled APK at all until it is somewhere else.
-  A lite build needs only the sherpa-onnx AAR from GitHub — one 52 MB fetch,
-  which is in the cache too.
+  A lite build needs only the two AARs from GitHub — one 52 MB fetch and one of
+  0.1 MB, which are in the cache too.
 - **It survives the usual cleanups.** `git clean -xdf`, `rm -rf app/build` and a
   throwaway `git worktree` all lose the unpacked assets; they don't lose this.
 

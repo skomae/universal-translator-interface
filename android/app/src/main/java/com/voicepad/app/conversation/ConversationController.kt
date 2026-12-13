@@ -201,6 +201,8 @@ class ConversationController(
         val channelsIdentical: Boolean = false,
         val translation: Readiness = Readiness.Off,
         val voiceModel: Readiness = Readiness.Off,
+        /** The voice model on the phone was damaged and is being fetched again. */
+        val voiceModelDamaged: Boolean = false,
         val message: String? = null,
         /**
          * Features that were running when the app last closed unexpectedly
@@ -2220,6 +2222,7 @@ class ConversationController(
                         val p = progress
                         _state.update { it.copy(voiceModel = Readiness.Preparing(p, source)) }
                     },
+                    onDamaged = { withContext(Dispatchers.Main) { replaceVoiceModel() } },
                 ) { p ->
                     progress = p
                     val percent = (p * 100).toInt()
@@ -2229,13 +2232,21 @@ class ConversationController(
                         scope.launch { _state.update { it.copy(voiceModel = Readiness.Preparing(p, s)) } }
                     }
                 }
-                _state.update { it.copy(voiceModel = Readiness.Ready) }
+                _state.update { it.copy(voiceModel = Readiness.Ready, voiceModelDamaged = false) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 _state.update { it.copy(voiceModel = Readiness.Failed(e.message ?: "Couldn't load the voice model.")) }
             }
         }
+    }
+
+    /** The model in use turned out damaged: turns go by language until a fresh one is here. */
+    private fun replaceVoiceModel() {
+        // Not released here: a turn may be using it. It frees itself when collected.
+        embedder = null
+        _state.update { it.copy(voiceModel = Readiness.Off, voiceModelDamaged = true) }
+        if (settings.identifyVoices) ensureVoiceModel()
     }
 
     // endregion

@@ -253,8 +253,9 @@ class TranslatorHost(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                // A broken download should not stick around.
-                models.discard(choice)
+                // Whole but won't load: fetch it again next time. A download that
+                // stopped goes on from where it was instead.
+                if (models.isInstalled(choice)) models.discard(choice)
                 setStatus(EngineStatus.Failed(e.message ?: e.toString()))
             }
         }

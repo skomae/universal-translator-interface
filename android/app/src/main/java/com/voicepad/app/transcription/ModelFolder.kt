@@ -7,6 +7,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.core.content.edit
 import androidx.documentfile.provider.DocumentFile
+import com.voicepad.models.FileCheck
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -97,6 +98,10 @@ class ModelFolder private constructor(private val context: Context) {
         private const val MARKER = ".complete"
         /** The folder's own record of what's in it, at its root (listing can't be trusted). */
         private const val INDEX = ".voicepad-index.txt"
+
+        /** False for half files and the downloader's notes beside a model, which are never copied. */
+        internal fun belongsToModel(name: String) =
+            listOf(".part", ".part.from", FileCheck.SUFFIX, ".unchecked").none(name::endsWith)
     }
 
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -323,14 +328,17 @@ class ModelFolder private constructor(private val context: Context) {
         return DocumentFile.fromSingleUri(context, created)
     }
 
-    /** Copies a freshly installed model into the folder, in the background. */
-    fun saveLater(relPath: String, source: File) {
+    /**
+     * Copies a freshly installed model into the folder, in the background.
+     * [replace] overwrites a copy that is already there, because it was damaged.
+     */
+    fun saveLater(relPath: String, source: File, replace: Boolean = false) {
         if (uri == null) return
         scope.launch {
             mutex.withLock {
                 val index = readIndex() ?: Index()
                 // Only pay for a write when the pass actually recorded something.
-                if (save(relPath, source, index)) writeIndexReporting(index)
+                if (save(relPath, source, index, replace)) writeIndexReporting(index)
             }
         }
     }
@@ -423,7 +431,9 @@ class ModelFolder private constructor(private val context: Context) {
             File(files, top).listFiles()?.forEach { entry ->
                 when {
                     entry.isDirectory && File(entry, MARKER).exists() -> { changed = save("$top/${entry.name}", entry, index) || changed }
-                    entry.isDirectory && entry.name == "speaker" -> entry.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") }
+                    entry.isDirectory && entry.name == "speaker" -> entry.listFiles()
+                        // Only once it was found whole: a damaged copy would come back after a reinstall.
+                        ?.filter { it.isFile && belongsToModel(it.name) && FileCheck.isChecked(it, null) }
                         ?.forEach { changed = save("$top/${entry.name}/${it.name}", it, index) || changed } // e.g. models/speaker/*.onnx
                 }
             }
@@ -438,14 +448,14 @@ class ModelFolder private constructor(private val context: Context) {
     }
 
     /** Copies [relPath] into the folder, recording what landed in [index]. Returns true if it changed the index. */
-    private fun save(relPath: String, source: File, index: Index): Boolean {
+    private fun save(relPath: String, source: File, index: Index, replace: Boolean = false): Boolean {
         val root = root() ?: return false
         if (!source.exists()) return false
         try {
             _state.update { it.copy(busy = "Copying ${source.name} to the folder…") }
             val parentPath = relPath.substringBeforeLast('/', "")
             // Already copied in full (possibly by an older version): only the index needs filling in.
-            if (source.isDirectory && document("$relPath/$MARKER") != null || !source.isDirectory && document(relPath)?.length() == source.length()) {
+            if (!replace && (source.isDirectory && document("$relPath/$MARKER") != null || !source.isDirectory && document(relPath)?.length() == source.length())) {
                 if (!index.knows(relPath)) {
                     if (source.isDirectory) index.dirs += relPath else index.files[relPath] = source.length()
                     recordFiles(relPath, source, index)
@@ -485,7 +495,7 @@ class ModelFolder private constructor(private val context: Context) {
             index.files[relPath] = source.length()
             return
         }
-        source.walkTopDown().filter { it.isFile && it.name != MARKER && !it.name.endsWith(".part") }.forEach {
+        source.walkTopDown().filter { it.isFile && it.name != MARKER && belongsToModel(it.name) }.forEach {
             index.files["$relPath/${it.relativeTo(source).path}"] = it.length()
         }
     }
@@ -557,7 +567,7 @@ class ModelFolder private constructor(private val context: Context) {
 
     private fun copyUp(source: File, dir: DocumentFile) {
         source.listFiles()?.forEach { f ->
-            if (f.name == MARKER || f.name.endsWith(".part")) return@forEach
+            if (f.name == MARKER || !belongsToModel(f.name)) return@forEach
             if (f.isDirectory) copyUp(f, createDirectory(dir.uri, f.name) ?: error("Couldn't create ${f.name}."))
             else writeFile(dir, f.name) { out -> f.inputStream().use { it.copyTo(out, 1 shl 16) } }
         }

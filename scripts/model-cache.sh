@@ -42,6 +42,7 @@ bergamot/lex.50.50.enzh.s2t.bin
 bergamot/lex.50.50.zhen.s2t.bin
 vad/silero_vad.onnx
 libs/sherpa-onnx-2.0.3.aar
+libs/voicepad-models-0.2.0.aar
 "
 
 list() {
