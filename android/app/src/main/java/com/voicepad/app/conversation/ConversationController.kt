@@ -131,6 +131,8 @@ class ConversationController(
         val widgetMode: WidgetMode = WidgetMode.OFF,
         /** Annotate the widget's Chinese characters with inline pinyin, e.g. 汉hàn. */
         val widgetPinyin: Boolean = true,
+        /** A wider capsule with bigger text that shows more of the conversation at once. */
+        val widgetLarge: Boolean = false,
         /** What a second built-in screen (the AYN Thor's lower one) shows. */
         val secondScreen: SecondScreenLayout = SecondScreenLayout.TABLETOP,
         /** Extra quarter turns for the second screen, on top of the layout's own. */
@@ -521,6 +523,7 @@ class ConversationController(
         widgetMode = prefs.getString("widgetMode", null)?.let { runCatching { WidgetMode.valueOf(it) }.getOrNull() }
             ?: WidgetMode.OFF,
         widgetPinyin = prefs.getBoolean("widgetPinyin", true),
+        widgetLarge = prefs.getBoolean("widgetLarge", false),
         secondScreen = prefs.getString("secondScreen", null)?.let { runCatching { SecondScreenLayout.valueOf(it) }.getOrNull() }
             ?: SecondScreenLayout.TABLETOP,
         secondRotation = prefs.getInt("secondRotation", 0),
@@ -546,6 +549,7 @@ class ConversationController(
         putString("glassesScope", s.glassesScope.name)
         putString("widgetMode", s.widgetMode.name)
         putBoolean("widgetPinyin", s.widgetPinyin)
+        putBoolean("widgetLarge", s.widgetLarge)
         putString("secondScreen", s.secondScreen.name)
         putInt("secondRotation", s.secondRotation)
     }
@@ -908,6 +912,11 @@ class ConversationController(
         changeSettings { it.copy(widgetPinyin = enabled) }
     }
 
+    /** A larger capsule: wider, bigger text, more lines of the live text and translation. */
+    fun setWidgetLarge(enabled: Boolean) {
+        changeSettings { it.copy(widgetLarge = enabled) }
+    }
+
     private fun widgetWanted(): Boolean = when (settings.widgetMode) {
         WidgetMode.OFF -> false
         WidgetMode.ALWAYS -> true
@@ -960,6 +969,7 @@ class ConversationController(
                     text = widgetText ?: "",
                     translation = widgetTranslation,
                     pinyin = settings.widgetPinyin,
+                    large = settings.widgetLarge,
                     level = channelLevels.maxOrNull() ?: 0f,
                     noAudio = recorder.captureError != null,
                     micBusy = s.micBusy,
