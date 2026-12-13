@@ -283,6 +283,15 @@ class BumpSessionTest {
         assertEquals("zh", hello.language)
     }
 
+    @Test fun resettingWhileWaitingLeavesThePoolPolitely() {
+        // Closing the dialog is a leave, not a silent socket drop: the relay is told.
+        val s = waiting()
+        s.reset()
+        assertTrue(link.sent.contains(BumpProtocol.bumpCancel))
+        assertTrue(link.closed)
+        assertEquals(BumpSession.Phase.IDLE, s.state.value.phase)
+    }
+
     @Test fun theSocketIsDisposedWhenTheSessionIsReset() {
         val s = waiting()
         s.reset()

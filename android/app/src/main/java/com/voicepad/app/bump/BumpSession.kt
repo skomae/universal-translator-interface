@@ -152,8 +152,13 @@ class BumpSession(
         return true
     }
 
-    /** Forgets the session entirely (closed → idle, e.g. when the mode is left). */
+    /**
+     * Forgets the session entirely (closed → idle): drops out of the pool if we're
+     * still in it — saying so, rather than leaving a socket to time out — and
+     * closes everything.
+     */
     fun reset() {
+        if (open && _state.value.phase == Phase.WAITING) link?.send(BumpProtocol.bumpCancel)
         teardown()
         _state.update { State(myLanguage = it.myLanguage) }
     }
