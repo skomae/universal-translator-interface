@@ -123,6 +123,32 @@ val downloadSherpaOnnx by tasks.registering {
     }
 }
 
+// voicepad-core's Android engine (skomae/voicepad-core, android/engine): Qwen3-ASR
+// on the Snapdragon NPU, plus llama.cpp. Pinned by version and SHA-256, the same
+// way VoicePad takes it; change both together.
+val engineVersion = "0.1.0"
+val engineSha256 = "fca1ce0818c48bbbf7e07ac83820ab374300ca31e232a58b9d4d0b811aaba5ad"
+val engineAar = layout.projectDirectory.file("libs/voicepad-engine-$engineVersion.aar")
+
+val downloadEngine by tasks.registering {
+    description = "Downloads the shared on-device model library (NPU speech recognition)."
+    val target = engineAar.asFile
+    outputs.file(target)
+    onlyIf { target.length() == 0L }
+    doLast {
+        provision(
+            "https://github.com/skomae/voicepad-core/releases/download/engine-v$engineVersion/${target.name}",
+            File(modelCache, "libs/${target.name}"),
+            target,
+        )
+        val sha = MessageDigest.getInstance("SHA-256").digest(target.readBytes()).joinToString("") { "%02x".format(it) }
+        if (sha != engineSha256) {
+            target.delete()
+            throw GradleException("${target.name} isn't the expected file: SHA-256 $sha, not $engineSha256.")
+        }
+    }
+}
+
 // Silero voice-activity detector (MIT, ~640 KB), bundled so silence trimming
 // and pause detection work offline from the very first utterance.
 val sileroVad = layout.projectDirectory.file("src/main/assets/silero_vad.onnx")
@@ -324,7 +350,7 @@ val downloadBundledBergamotModels by tasks.registering {
     }
 }
 
-tasks.named("preBuild") { dependsOn(downloadSherpaOnnx, downloadSileroVad, downloadBundledAsrModel, downloadBundledVoices, downloadBundledBergamotModels) }
+tasks.named("preBuild") { dependsOn(downloadSherpaOnnx, downloadEngine, downloadSileroVad, downloadBundledAsrModel, downloadBundledVoices, downloadBundledBergamotModels) }
 
 /**
  * What the local model cache holds, and what a bundleModel build would have to
@@ -436,6 +462,7 @@ kotlin {
 
 dependencies {
     implementation(files(sherpaOnnxAar))
+    implementation(files(engineAar))
 
     implementation(platform("androidx.compose:compose-bom:2025.12.01"))
     implementation("androidx.compose.ui:ui")

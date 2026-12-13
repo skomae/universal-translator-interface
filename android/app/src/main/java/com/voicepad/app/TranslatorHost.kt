@@ -20,6 +20,9 @@ import com.voicepad.app.transcription.CapabilityDetector
 import com.voicepad.app.transcription.EngineChoice
 import com.voicepad.app.transcription.InstallSource
 import com.voicepad.app.transcription.ModelManager
+import com.voicepad.app.transcription.NpuGate
+import com.voicepad.app.transcription.NpuModelFiles
+import com.voicepad.app.transcription.Qwen3NpuEngine
 import com.voicepad.app.transcription.SherpaEngine
 import com.voicepad.app.transcription.SpeechEngine
 import com.voicepad.app.transcription.SpokenLanguage
@@ -61,6 +64,22 @@ class TranslatorHost(
         data class Failed(val message: String) : EngineStatus
     }
 
+    /** Qwen3-ASR on the Snapdragon NPU, which transcribes each finished turn when it's ready. */
+    sealed interface NpuStatus {
+        /** This phone's chip isn't one the NPU path was tested on: the CPU models do everything. */
+        data object Unsupported : NpuStatus
+        /** Turned off in settings (or after the user chose the CPU following a crash). */
+        data object Off : NpuStatus
+        /** On, but the ~1 GB model isn't on the phone yet. */
+        data object NotDownloaded : NpuStatus
+        data class Downloading(val progress: Double, val source: InstallSource = InstallSource.NETWORK) : NpuStatus
+        data object Loading : NpuStatus
+        data object Ready : NpuStatus
+        /** The app closed while the NPU was working: held back until the user says. */
+        data object HeldBack : NpuStatus
+        data class Failed(val message: String) : NpuStatus
+    }
+
     data class UiState(
         val engineStatus: EngineStatus = EngineStatus.Idle,
         val engineChoice: EngineChoice = EngineChoice.PARAKEET_V3,
@@ -76,6 +95,12 @@ class TranslatorHost(
         val themeMode: ThemeMode = ThemeMode.SYSTEM,
         /** False until first-run setup is finished: onboarding stands in for the conversation. */
         val onboarded: Boolean = false,
+        val npu: NpuStatus = NpuStatus.Unsupported,
+        /** The user wants finished turns transcribed on the NPU where the phone supports it. */
+        val npuEnabled: Boolean = true,
+        /** How long the last few finished turns took to transcribe, for the trip check (ms, newest last). */
+        val recentTurnMs: List<Long> = emptyList(),
+        val lastTurnEngine: String? = null,
     )
 
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -108,12 +133,18 @@ class TranslatorHost(
             inputDevices = inputs.devices.value,
             selectedInputKey = prefs.getString("inputDevice", null),
             onboarded = prefs.getBoolean("onboarded", false),
+            npuEnabled = prefs.getBoolean("npu", true),
         )
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private var engine: SpeechEngine? = null
     private var loadJob: Job? = null
+
+    private val npuFiles = NpuModelFiles(context)
+    private val npuMutex = Mutex()
+    private var npuEngine: Qwen3NpuEngine? = null
+    private var npuJob: Job? = null
 
     private val spokenLanguage: SpokenLanguage = SpokenLanguage.AUTO
 
@@ -217,6 +248,8 @@ class TranslatorHost(
                 engineMutex.withLock { engine = loaded }
                 setStatus(EngineStatus.Ready)
                 refreshInstalled()
+                // The CPU model comes first, so the conversation can start; the NPU joins after.
+                loadNpu()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -285,8 +318,53 @@ class TranslatorHost(
         if (engine == null && loadJob?.isActive != true) loadEngine()
     }
 
-    /** One model call at a time, on a background thread. */
-    private suspend fun transcribe(samples: FloatArray, languageHint: String? = null, preview: Boolean = false): Transcript =
+    /**
+     * A finished turn goes to the NPU when it's loaded (one call at a time, its
+     * own lock, so the CPU keeps previewing speech in progress meanwhile); a
+     * preview, a clip it doesn't take, or any NPU error goes to the CPU model.
+     */
+    private suspend fun transcribe(
+        samples: FloatArray,
+        languageHint: String? = null,
+        preview: Boolean = false,
+        live: Boolean = preview,
+    ): Transcript {
+        val started = android.os.SystemClock.elapsedRealtime()
+        val seconds = samples.size.toDouble() / AudioRecorder.SAMPLE_RATE
+        if (!live && seconds in Qwen3NpuEngine.MIN_SECONDS..Qwen3NpuEngine.MAX_SECONDS) {
+            val npuResult = npuMutex.withLock {
+                val npu = npuEngine ?: return@withLock null
+                withContext(Dispatchers.Default) {
+                    try {
+                        npu.transcribe(samples)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        DebugLog.w(TAG, "NPU transcription failed; using the CPU model", e)
+                        null
+                    }
+                }
+            }
+            if (npuResult != null && npuResult.text.isNotBlank()) {
+                val text = TranscriptGuard.clean(npuResult.text, seconds)
+                // Qwen3 names no language for a mix: the CPU model's guess fills in from the hint.
+                val result = npuResult.copy(text = text, language = npuResult.language ?: languageHint)
+                recordTurn(started, Qwen3NpuEngine.DISPLAY_NAME)
+                return result
+            }
+        }
+        return transcribeOnCpu(samples, languageHint, preview).also {
+            if (!live) recordTurn(started, _state.value.activeEngine.shortName)
+        }
+    }
+
+    private fun recordTurn(startedAt: Long, engineName: String) {
+        val ms = android.os.SystemClock.elapsedRealtime() - startedAt
+        _state.update { it.copy(recentTurnMs = (it.recentTurnMs + ms).takeLast(10), lastTurnEngine = engineName) }
+    }
+
+    /** One CPU model call at a time, on a background thread. */
+    private suspend fun transcribeOnCpu(samples: FloatArray, languageHint: String? = null, preview: Boolean = false): Transcript =
         engineMutex.withLock {
             val current = engine ?: throw IllegalStateException("The model isn't loaded.")
             withContext(Dispatchers.Default) {
@@ -311,8 +389,12 @@ class TranslatorHost(
 
     // region Conversation
 
-    suspend fun transcribeForConversation(samples: FloatArray, languageHint: String? = null): Transcript =
-        transcribe(samples, languageHint)
+    /**
+     * [live] marks the preview of speech still in progress: it stays on the CPU
+     * model (called every half second), while finished turns go to the NPU.
+     */
+    suspend fun transcribeForConversation(samples: FloatArray, languageHint: String? = null, live: Boolean = false): Transcript =
+        transcribe(samples, languageHint, preview = false, live = live)
 
     /** The chosen microphone for conversation mode (null = the phone's default), Bluetooth switched on. */
     fun beginConversationInput(): android.media.AudioDeviceInfo? = inputs.beginRecording(_state.value.selectedInputKey)
@@ -333,6 +415,137 @@ class TranslatorHost(
             ?: s.inputDevices.firstOrNull { it.kind == "Built-in microphone" }
         return device?.maxChannels ?: 2
     }
+
+    // endregion
+
+    // region NPU
+
+    /** Whether this phone may use the NPU path at all. */
+    fun npuSupported(): Boolean = NpuGate.isSupported(context)
+
+    val npuModelInstalled: Boolean get() = npuFiles.isInstalled()
+
+    val npuModelBytes: Long get() = npuFiles.totalBytes
+
+    /** Turns NPU transcription on or off (on loads it; off frees its ~2 GB). */
+    fun setNpuEnabled(enabled: Boolean) {
+        prefs.edit { putBoolean("npu", enabled) }
+        _state.update { it.copy(npuEnabled = enabled) }
+        if (enabled) loadNpu() else releaseNpu(NpuStatus.Off)
+    }
+
+    /** The user answered the crash prompt with "keep using the NPU". */
+    fun npuCrashResolved(keep: Boolean) {
+        CrashGuard.resolved(CrashGuard.Risky.NPU_ASR)
+        if (keep) loadNpu() else setNpuEnabled(false)
+    }
+
+    private fun releaseNpu(status: NpuStatus) {
+        npuJob?.cancel()
+        scope.launch {
+            val old = npuMutex.withLock { npuEngine.also { npuEngine = null } }
+            old?.let { withContext(Dispatchers.Default) { runCatching { it.release() } } }
+            _state.update { it.copy(npu = status) }
+        }
+    }
+
+    /**
+     * Loads the NPU model if it's wanted, allowed and on the phone. Never
+     * downloads: that's an explicit step ([downloadNpuModel], from the trip
+     * check), as it's ~1 GB from a site that is blocked in some countries.
+     */
+    fun loadNpu() {
+        if (npuEngine != null || npuJob?.isActive == true) return
+        npuJob = scope.launch {
+            val status = withContext(Dispatchers.Default) {
+                when {
+                    !NpuGate.isSupported(context) -> NpuStatus.Unsupported
+                    !_state.value.npuEnabled -> NpuStatus.Off
+                    CrashGuard.Risky.NPU_ASR in CrashGuard.crashedDuring -> NpuStatus.HeldBack
+                    !npuFiles.isInstalled() -> NpuStatus.NotDownloaded
+                    else -> null
+                }
+            }
+            if (status != null) {
+                _state.update { it.copy(npu = status) }
+                return@launch
+            }
+            _state.update { it.copy(npu = NpuStatus.Loading) }
+            try {
+                val loaded = withContext(Dispatchers.Default) { Qwen3NpuEngine.create(context, npuFiles.directory) }
+                npuMutex.withLock { npuEngine = loaded }
+                _state.update { it.copy(npu = NpuStatus.Ready) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                DebugLog.w(TAG, "NPU model didn't load", e)
+                _state.update { it.copy(npu = NpuStatus.Failed(e.message ?: "The NPU model didn't load.")) }
+            }
+        }
+    }
+
+    /** Downloads (or restores from the model folder) the NPU model, then loads it. */
+    suspend fun downloadNpuModel() {
+        var source = InstallSource.NETWORK
+        _state.update { it.copy(npu = NpuStatus.Downloading(0.0, source)) }
+        var last = -1
+        try {
+            npuFiles.install(onSource = { source = it }) { p ->
+                val percent = (p * 100).toInt()
+                if (percent != last) {
+                    last = percent
+                    _state.update { it.copy(npu = NpuStatus.Downloading(p, source)) }
+                }
+            }
+        } catch (e: CancellationException) {
+            _state.update { it.copy(npu = NpuStatus.NotDownloaded) }
+            throw e
+        } catch (e: Throwable) {
+            _state.update { it.copy(npu = NpuStatus.Failed(e.message ?: "The NPU model didn't download.")) }
+            throw e
+        }
+        _state.update { it.copy(npu = NpuStatus.NotDownloaded) }
+        loadNpu()
+    }
+
+    /** Transcribes [samples] on the NPU only (the trip check's self-test); throws if it can't. */
+    suspend fun testNpu(samples: FloatArray): Transcript {
+        npuJob?.join()
+        return npuMutex.withLock {
+            val npu = npuEngine ?: error("The NPU model isn't loaded.")
+            withContext(Dispatchers.Default) { npu.transcribe(samples) }
+        }
+    }
+
+    // endregion
+
+    // region Self-test
+
+    /**
+     * Transcribes [samples] with [choice] whether or not it's the model in use
+     * (the trip check proves every model on the phone loads and hears). The
+     * model in use is reused; any other is loaded for this call and released.
+     */
+    suspend fun testEngine(choice: EngineChoice, samples: FloatArray): Transcript {
+        check(models.isInstalled(choice)) { "${choice.shortName} isn't on the phone." }
+        if (choice == _state.value.activeEngine && engine != null) return transcribeOnCpu(samples)
+        return withContext(Dispatchers.Default) {
+            val temporary = createEngine(choice)
+            try {
+                temporary.transcribe(samples, null, false)
+            } finally {
+                temporary.release()
+            }
+        }
+    }
+
+    /** Installs [choice] (from the folder, the APK or the network) without making it the model in use. */
+    suspend fun installEngine(choice: EngineChoice, progress: (Double) -> Unit) {
+        models.install(choice, progress = progress)
+        refreshInstalled()
+    }
+
+    fun isInstalled(choice: EngineChoice) = models.isInstalled(choice)
 
     // endregion
 
