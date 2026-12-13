@@ -335,9 +335,11 @@ or only the first word reaches the app; the seed is dropped the moment real word
 arrive, and the caption view headlines only the newest sentence of it.
 
 The sherpa-onnx library (`app/libs/sherpa-onnx-2.0.3.aar`) is downloaded
-automatically from GitHub Releases on the first build, and so is the small
-library that downloads models on the phone (`app/libs/voicepad-models-0.2.0.aar`,
-checked against a pinned SHA-256).
+automatically from GitHub Releases on the first build, and so are the small
+libraries that download models on the phone (`app/libs/voicepad-models-0.2.0.aar`),
+capture the microphone (`app/libs/voicepad-recorder-0.1.0.aar`) and run the
+on-device model (`app/libs/voicepad-engine-0.1.0.aar`), each checked against a
+pinned SHA-256 (voicepad-core's releases).
 
 ### Model packs for local builds
 
@@ -359,6 +361,7 @@ android/models/                  # gitignored, never committed
   vad/silero_vad.onnx                             -> app/src/main/assets/
   libs/sherpa-onnx-2.0.3.aar                      -> app/libs/
   libs/voicepad-models-0.2.0.aar                  -> app/libs/
+  libs/voicepad-recorder-0.1.0.aar                -> app/libs/
 ```
 
 Keep it for three reasons:

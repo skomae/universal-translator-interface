@@ -5,7 +5,7 @@ import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractor
 import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractorConfig
 import com.voicepad.app.CrashGuard
 import com.voicepad.app.R
-import com.voicepad.app.audio.AudioRecorder
+import com.voicepad.recorder.AudioRecorder
 import com.voicepad.app.transcription.InstallSource
 import com.voicepad.app.transcription.ModelDownloads
 import com.voicepad.app.transcription.ModelFolder

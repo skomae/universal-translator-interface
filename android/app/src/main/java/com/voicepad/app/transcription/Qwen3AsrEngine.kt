@@ -5,7 +5,7 @@ import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineQwen3AsrModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
-import com.voicepad.app.audio.AudioRecorder
+import com.voicepad.recorder.AudioRecorder
 import java.io.File
 
 /**

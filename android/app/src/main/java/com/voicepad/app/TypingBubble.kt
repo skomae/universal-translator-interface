@@ -100,6 +100,8 @@ object TypingBubble {
         val pinyin: Boolean = false,
         /** No audio is arriving while translating (the microphone stopped delivering). */
         val noAudio: Boolean = false,
+        /** Something else has the microphone, or the system muted it: same warning, other cause. */
+        val micBusy: Boolean = false,
         val level: Float = 0f,
     )
 
@@ -161,6 +163,7 @@ object TypingBubble {
         pinyin: Boolean = false,
         level: Float,
         noAudio: Boolean = false,
+        micBusy: Boolean = false,
     ) {
         _ui.value = Ui(
             translating = translating,
@@ -168,6 +171,7 @@ object TypingBubble {
             translation = translation,
             pinyin = pinyin,
             noAudio = noAudio,
+            micBusy = micBusy,
             level = level.coerceIn(0f, 1f),
         )
     }
@@ -245,7 +249,7 @@ private fun Bubble(ui: TypingBubble.Ui) {
     ) {
         when {
             !ui.translating -> IdleBubble()
-            !hasText -> CompactBubble(ui.level, ui.noAudio)
+            !hasText -> CompactBubble(ui.level, ui.noAudio, ui.micBusy)
             else -> ExpandedBubble(displayText, ui)
         }
     }
@@ -298,7 +302,7 @@ private fun IdleBubble() {
 @Composable
 private fun ExpandedBubble(text: String, ui: TypingBubble.Ui) {
     Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-        DragStrip(ui.level, ui.noAudio)
+        DragStrip(ui.level, ui.noAudio, ui.micBusy)
 
         // The live text; tapping it (not the grip or the button) opens the
         // app, so the whole conversation can be seen while the mic keeps
@@ -351,7 +355,7 @@ private fun ExpandedBubble(text: String, ui: TypingBubble.Ui) {
 
 /** Translating with no words yet: a compact pill with the listening indicator and the pause button. */
 @Composable
-private fun CompactBubble(level: Float, noAudio: Boolean) {
+private fun CompactBubble(level: Float, noAudio: Boolean, micBusy: Boolean) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -368,12 +372,13 @@ private fun CompactBubble(level: Float, noAudio: Boolean) {
         ) {
             TranslateMark()
             Spacer(Modifier.width(4.dp))
-            MicIcon(noAudio)
+            val warning = MicWarning(noAudio, micBusy)
+            MicIcon(warning)
             Spacer(Modifier.width(4.dp))
             Waveform(level)
-            if (noAudio) {
+            if (warning != null) {
                 Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.widget_no_audio), style = MaterialTheme.typography.labelSmall, color = Color(0xFFFFC107))
+                Text(warning, style = MaterialTheme.typography.labelSmall, color = WarningAmber)
             }
         }
         Spacer(Modifier.width(10.dp))
@@ -395,7 +400,7 @@ private fun PauseButton(modifier: Modifier = Modifier) {
 
 /** The drag handle strip: grip, mic and voice meter. */
 @Composable
-private fun DragStrip(level: Float, noAudio: Boolean) {
+private fun DragStrip(level: Float, noAudio: Boolean, micBusy: Boolean) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -416,12 +421,13 @@ private fun DragStrip(level: Float, noAudio: Boolean) {
         Spacer(Modifier.width(6.dp))
         TranslateMark()
         Spacer(Modifier.width(4.dp))
-        MicIcon(noAudio)
+        val warning = MicWarning(noAudio, micBusy)
+        MicIcon(warning)
         Spacer(Modifier.width(4.dp))
         Waveform(level)
-        if (noAudio) {
+        if (warning != null) {
             Spacer(Modifier.width(6.dp))
-            Text(stringResource(R.string.widget_no_audio), style = MaterialTheme.typography.labelSmall, color = Color(0xFFFFC107))
+            Text(warning, style = MaterialTheme.typography.labelSmall, color = WarningAmber)
         }
     }
 }
@@ -437,16 +443,31 @@ private fun TranslateMark() {
     )
 }
 
-/** The microphone indicator: red while listening, amber when no audio is arriving. */
+/**
+ * What the capsule says about the microphone, if anything: another app has it (only the
+ * user can end that), or nothing is arriving at all. Amber either way — a warning the
+ * recording survives, not an error.
+ */
 @Composable
-private fun MicIcon(noAudio: Boolean) {
+private fun MicWarning(noAudio: Boolean, micBusy: Boolean): String? = when {
+    micBusy -> stringResource(R.string.widget_mic_busy)
+    noAudio -> stringResource(R.string.widget_no_audio)
+    else -> null
+}
+
+/** The microphone indicator: red while listening, amber when it is being blocked or hears nothing. */
+@Composable
+private fun MicIcon(warning: String?) {
     Icon(
         Icons.Default.Mic,
-        contentDescription = if (noAudio) stringResource(R.string.widget_no_audio) else null,
-        tint = if (noAudio) Color(0xFFFFC107) else Color(0xFFFF5A5A),
+        contentDescription = warning,
+        tint = if (warning != null) WarningAmber else Color(0xFFFF5A5A),
         modifier = Modifier.size(16.dp),
     )
 }
+
+/** The capsule's warning amber, as on the screen's microphone line. */
+private val WarningAmber = Color(0xFFFFC107)
 
 /** A few bars that pulse with [level], tallest in the middle, like a voice meter. */
 @Composable

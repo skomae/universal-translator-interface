@@ -123,6 +123,8 @@ import com.voicepad.app.conversation.ConversationLayout
 import com.voicepad.app.conversation.ConversationMode
 import com.voicepad.app.bump.BumpSession
 import com.voicepad.app.conversation.LanguageNames
+import com.voicepad.app.conversation.MicNotice
+import com.voicepad.app.conversation.MicNotices
 import com.voicepad.app.conversation.PinyinRuby
 import com.voicepad.app.conversation.SpeakerRef
 import com.voicepad.app.conversation.SpeakerSource
@@ -1157,6 +1159,9 @@ private fun LanguageButton(code: String, onClick: () -> Unit) {
 
 private val RecordingRed = Color(0xFFD32F2F)
 
+/** "Something about the microphone": the capsule's no-audio amber, one shade for the whole app. */
+private val MicAmber = Color(0xFFFFC107)
+
 @Composable
 private fun MicButton(
     listening: Boolean, level: Float, onClick: () -> Unit,
@@ -1258,6 +1263,23 @@ private fun StatusLines(
     val lines = buildList<@Composable () -> Unit> {
         state.message?.let {
             add { StatusText(it, error = true, action = stringResource(R.string.action_ok), onAction = onDismissMessage) }
+        }
+        // The microphone is someone else's right now, or a stalled stream was just
+        // rebuilt: the room is not quiet, and the metres are dead for a reason worth
+        // saying. Amber, not error red — the recording carries on and nothing in the
+        // app stops or pauses over it.
+        MicNotices.of(state.listening, state.micBusy, state.micRestarted)?.let { notice ->
+            add {
+                StatusText(
+                    stringResource(
+                        when (notice) {
+                            MicNotice.BUSY -> R.string.status_mic_busy
+                            MicNotice.RESTARTED -> R.string.status_mic_restarting
+                        }
+                    ),
+                    warning = true,
+                )
+            }
         }
         // Right after the message, and ahead of everything else: a quiet room
         // and a recogniser twenty seconds behind look the same on screen
@@ -1449,12 +1471,16 @@ private fun DownloadNotice(title: String, progress: Double?, language: String) {
 }
 
 @Composable
-private fun StatusText(text: String, error: Boolean = false, action: String? = null, onAction: () -> Unit = {}) {
+private fun StatusText(text: String, error: Boolean = false, action: String? = null, onAction: () -> Unit = {}, warning: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Text(
             text,
             style = MaterialTheme.typography.bodySmall,
-            color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = when {
+                error -> MaterialTheme.colorScheme.error
+                warning -> MicAmber
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
             modifier = Modifier.weight(1f).padding(vertical = 2.dp),
         )
         if (action != null) TextButton(onClick = onAction) { Text(action) }

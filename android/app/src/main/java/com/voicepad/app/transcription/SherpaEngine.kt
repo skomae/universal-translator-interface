@@ -8,7 +8,7 @@ import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig
 import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
 import com.voicepad.app.CrashGuard
-import com.voicepad.app.audio.AudioRecorder
+import com.voicepad.recorder.AudioRecorder
 import java.io.File
 
 /**

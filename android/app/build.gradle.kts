@@ -178,6 +178,35 @@ val downloadModelsLibrary by tasks.registering {
     }
 }
 
+// The shared microphone recorder (skomae/voicepad-core, android/recorder): capture,
+// pause/resume, a stalled stream rebuilt, file splitting, and the warning when another
+// app has the microphone. No native code. Pinned by version and SHA-256 together.
+val recorderVersion = "0.1.0"
+val recorderSha256 = "49dafa457bd9484f17612ffa731c669fb7ad58cb57d2f13986d5796e70262660"
+val recorderAar = layout.projectDirectory.file("libs/voicepad-recorder-$recorderVersion.aar")
+
+val downloadRecorder by tasks.registering {
+    description = "Downloads the shared microphone recorder library."
+    val target = recorderAar.asFile
+    outputs.file(target)
+    onlyIf { target.length() == 0L }
+    doLast {
+        val cached = File(modelCache, "libs/${target.name}")
+        if (cached.isFile && sha256(cached) != recorderSha256) cached.delete()
+        provision(
+            "https://github.com/skomae/voicepad-core/releases/download/recorder-v$recorderVersion/${target.name}",
+            cached,
+            target,
+        )
+        val actual = sha256(target)
+        if (actual != recorderSha256) {
+            target.delete()
+            cached.delete()
+            error("${target.name} isn't the expected file: SHA-256 $actual, not $recorderSha256.")
+        }
+    }
+}
+
 // Silero voice-activity detector (MIT, ~640 KB), bundled so silence trimming
 // and pause detection work offline from the very first utterance.
 val sileroVad = layout.projectDirectory.file("src/main/assets/silero_vad.onnx")
@@ -379,7 +408,7 @@ val downloadBundledBergamotModels by tasks.registering {
     }
 }
 
-tasks.named("preBuild") { dependsOn(downloadSherpaOnnx, downloadEngine, downloadModelsLibrary, downloadSileroVad, downloadBundledAsrModel, downloadBundledVoices, downloadBundledBergamotModels) }
+tasks.named("preBuild") { dependsOn(downloadSherpaOnnx, downloadEngine, downloadModelsLibrary, downloadRecorder, downloadSileroVad, downloadBundledAsrModel, downloadBundledVoices, downloadBundledBergamotModels) }
 
 /**
  * What the local model cache holds, and what a bundleModel build would have to
@@ -493,6 +522,7 @@ dependencies {
     implementation(files(sherpaOnnxAar))
     implementation(files(engineAar))
     implementation(files(modelsLibraryAar))
+    implementation(files(recorderAar))
 
     implementation(platform("androidx.compose:compose-bom:2025.12.01"))
     implementation("androidx.compose.ui:ui")
