@@ -21,6 +21,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -40,14 +44,15 @@ import com.voicepad.app.conversation.LanguageNames
 @Composable
 internal fun BumpSheet(
     state: BumpSession.State,
+    /** This phone's wearer's language: the only one this dialog asks about. */
     myLanguage: String,
-    theirLanguage: String,
-    onStart: () -> Unit,
-    onCancel: () -> Unit,
+    onPickLanguage: (String) -> Unit,
+    onRetry: () -> Unit,
     onStop: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    var picking by remember { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
             Text(stringResource(R.string.bump_title), style = MaterialTheme.typography.titleMedium)
@@ -56,27 +61,19 @@ internal fun BumpSheet(
                 style = MaterialTheme.typography.bodySmall, color = muted,
                 modifier = Modifier.padding(top = 4.dp),
             )
-            Text(
-                stringResource(R.string.bump_language_line, LanguageNames.english(myLanguage), LanguageNames.english(theirLanguage)),
-                style = MaterialTheme.typography.bodySmall, color = muted,
-                modifier = Modifier.padding(top = 2.dp),
-            )
+            // The wearer's own language, and only that: the other phone's speech arrives
+            // tagged with whatever language it was heard in.
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                Text(stringResource(R.string.label_you_speak), Modifier.weight(1f))
+                OutlinedButton(onClick = { picking = true }) { Text(LanguageNames.english(myLanguage)) }
+            }
 
             when (state.phase) {
-                BumpSession.Phase.IDLE, BumpSession.Phase.CLOSED -> {
-                    Button(onClick = onStart, modifier = Modifier.padding(top = 14.dp).fillMaxWidth()) {
-                        Text(stringResource(R.string.bump_start))
-                    }
-                    Text(
-                        stringResource(R.string.bump_start_hint),
-                        style = MaterialTheme.typography.bodySmall, color = muted,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                }
-
-                BumpSession.Phase.CONNECTING -> {
+                // Opening the dialog is the start: the pool is joined from the moment it
+                // appears, so this state is only the first few hundred milliseconds.
+                BumpSession.Phase.IDLE, BumpSession.Phase.CLOSED, BumpSession.Phase.CONNECTING -> {
                     Line(stringResource(R.string.bump_connecting))
-                    OutlinedButton(onClick = onCancel, modifier = Modifier.padding(top = 12.dp)) {
+                    OutlinedButton(onClick = onDismiss, modifier = Modifier.padding(top = 12.dp)) {
                         Text(stringResource(R.string.bump_cancel))
                     }
                 }
@@ -106,7 +103,7 @@ internal fun BumpSheet(
                             modifier = Modifier.padding(top = 6.dp),
                         )
                     }
-                    OutlinedButton(onClick = onCancel, modifier = Modifier.padding(top = 12.dp)) {
+                    OutlinedButton(onClick = onDismiss, modifier = Modifier.padding(top = 12.dp)) {
                         Text(stringResource(R.string.bump_cancel))
                     }
                 }
@@ -147,7 +144,7 @@ internal fun BumpSheet(
                         Text(reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp)) {
-                        Button(onClick = onStart) { Text(stringResource(R.string.bump_start)) }
+                        Button(onClick = onRetry) { Text(stringResource(R.string.bump_try_again)) }
                         OutlinedButton(onClick = onStop) { Text(stringResource(R.string.bump_stop)) }
                     }
                 }
@@ -160,6 +157,14 @@ internal fun BumpSheet(
                 modifier = Modifier.padding(top = 10.dp, bottom = 28.dp),
             )
         }
+    }
+    if (picking) {
+        LanguagePickerDialog(
+            title = stringResource(R.string.label_you_speak),
+            selected = myLanguage,
+            onPick = { code -> onPickLanguage(code); picking = false },
+            onDismiss = { picking = false },
+        )
     }
 }
 

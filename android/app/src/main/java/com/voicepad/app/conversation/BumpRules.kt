@@ -15,31 +15,30 @@ object BumpEngine {
     fun eastAsian(language: String?): Boolean = language in EAST_ASIAN
 
     /**
-     * The model to hear this pair on, out of what's already on the phone —
+     * The model to hear *this* wearer on, out of what's already on the phone —
      * never a download the user didn't ask for.
      *
-     * East Asian on either side means the Auto Asian pipeline (SenseVoice, with
-     * Parakeet for the English side); everything else is Whisper turbo, which
+     * Only one language matters: this phone transcribes its own microphone, and
+     * the other phone's speech arrives as text with its own language tag. So an
+     * East-Asian language of mine means the Auto Asian pipeline (SenseVoice, with
+     * Parakeet for the English I mix in); everything else is Whisper turbo, which
      * hears the world. Null when neither is installed: the phone keeps the model
      * it has rather than stalling on a 560 MB download mid-conversation.
      */
-    fun forPair(
-        a: String,
-        b: String,
+    fun forMine(
+        mine: String,
         installed: Set<EngineChoice>,
         tier: CapabilityTier = CapabilityTier.FULL,
     ): EngineChoice? {
         // Lite never runs the heavy models.
         if (tier == CapabilityTier.LITE) return EngineChoice.SENSE_VOICE
-        if (eastAsian(a) || eastAsian(b)) {
-            if (EngineChoice.AUTO_ASIAN in installed && covers(EngineChoice.AUTO_ASIAN, a, b)) return EngineChoice.AUTO_ASIAN
-            if (EngineChoice.SENSE_VOICE in installed && covers(EngineChoice.SENSE_VOICE, a, b)) return EngineChoice.SENSE_VOICE
+        if (eastAsian(mine)) {
+            if (EngineChoice.AUTO_ASIAN in installed && EngineChoice.AUTO_ASIAN.understands(mine)) return EngineChoice.AUTO_ASIAN
+            if (EngineChoice.SENSE_VOICE in installed && EngineChoice.SENSE_VOICE.understands(mine)) return EngineChoice.SENSE_VOICE
             return if (EngineChoice.WHISPER_TURBO in installed) EngineChoice.WHISPER_TURBO else null
         }
         return if (EngineChoice.WHISPER_TURBO in installed) EngineChoice.WHISPER_TURBO else null
     }
-
-    private fun covers(engine: EngineChoice, a: String, b: String): Boolean = engine.understands(a) && engine.understands(b)
 }
 
 /** How a turn from the other phone becomes a turn on this one. */

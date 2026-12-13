@@ -372,10 +372,8 @@
     <string name="second_screen_off_hint">Only the main screen is used.</string>
     <!-- Two phones (bump) -->
     <string name="bump_title">Two phones</string>
-    <string name="bump_intro">One phone each. Knock the two phones together to pair; each of you then hears the other translated into your own language, in your own earphones.</string>
-    <string name="bump_language_line">You speak %1$s · they speak %2$s</string>
-    <string name="bump_start">Start bump</string>
-    <string name="bump_start_hint">Do this on both phones, then hold them together and knock them once.</string>
+    <string name="bump_intro">One phone each. Both phones join the wait pool the moment this opens: knock them together once and the conversation starts. Each of you then hears the other translated into your own language, in your own earphones.</string>
+    <string name="bump_try_again">Try again</string>
     <string name="bump_waiting">Bump the phones together</string>
     <string name="bump_waiting_hint">Hold both phones in one hand and knock them together once. Both screens pair at the same moment; nothing is typed or shown.</string>
     <string name="bump_heard_one">felt 1 bump</string>
@@ -392,6 +390,6 @@
     <string name="bump_strip_peer_left">other phone gone</string>
     <string name="bump_strip_failed">couldn\'t pair</string>
     <string name="bump_privacy">The relay only passes your words from one phone to the other, the moment of the bump, and — only if you already allow location — roughly where you are. Translation and the voice happen on each phone.</string>
-    <string name="bump_settings_hint">Knock two phones together to pair, and translate each other into your own earphones.</string>
+    <string name="bump_settings_hint">Knock two phones together to pair, and translate each other into your own earphones. Opening this phone\'s dialog starts waiting straight away.</string>
     <string name="bump_settings_open">Bump a phone</string>
 </resources>

@@ -303,36 +303,36 @@ class PinyinDisplayTest {
 class BumpEngineTest {
     private val none = emptySet<EngineChoice>()
 
-    @Test fun anEastAsianSideTakesTheAutoAsianPipeline() {
-        assertEquals(EngineChoice.AUTO_ASIAN, BumpEngine.forPair("en", "zh", setOf(EngineChoice.AUTO_ASIAN)))
-        assertEquals(EngineChoice.AUTO_ASIAN, BumpEngine.forPair("zh", "en", setOf(EngineChoice.AUTO_ASIAN, EngineChoice.WHISPER_TURBO)))
-        assertEquals(EngineChoice.AUTO_ASIAN, BumpEngine.forPair("ja", "ko", setOf(EngineChoice.AUTO_ASIAN)))
+    @Test fun myEastAsianLanguageTakesTheAutoAsianPipeline() {
+        assertEquals(EngineChoice.AUTO_ASIAN, BumpEngine.forMine("zh", setOf(EngineChoice.AUTO_ASIAN)))
+        assertEquals(EngineChoice.AUTO_ASIAN, BumpEngine.forMine("ja", setOf(EngineChoice.AUTO_ASIAN, EngineChoice.WHISPER_TURBO)))
+        assertEquals(EngineChoice.AUTO_ASIAN, BumpEngine.forMine("ko", setOf(EngineChoice.AUTO_ASIAN)))
     }
 
-    @Test fun senseVoiceAloneIsEnoughForAnEastAsianPairWithoutEnglish() {
-        assertEquals(EngineChoice.SENSE_VOICE, BumpEngine.forPair("zh", "ja", setOf(EngineChoice.SENSE_VOICE)))
-        assertEquals(EngineChoice.SENSE_VOICE, BumpEngine.forPair("en", "zh", setOf(EngineChoice.SENSE_VOICE)))
+    @Test fun senseVoiceAloneIsEnoughForAnEastAsianWearer() {
+        assertEquals(EngineChoice.SENSE_VOICE, BumpEngine.forMine("zh", setOf(EngineChoice.SENSE_VOICE)))
+        assertEquals(EngineChoice.SENSE_VOICE, BumpEngine.forMine("ko", setOf(EngineChoice.SENSE_VOICE)))
     }
 
-    @Test fun anEastAsianSideWithAWesternOneNeedsWhisper() {
-        // SenseVoice doesn't hear Spanish and Auto Asian doesn't either: turbo is the one that hears both.
-        assertEquals(EngineChoice.WHISPER_TURBO, BumpEngine.forPair("zh", "es", setOf(EngineChoice.AUTO_ASIAN, EngineChoice.WHISPER_TURBO)))
+    @Test fun anythingElseIsWhisperTurbo() {
+        assertEquals(EngineChoice.WHISPER_TURBO, BumpEngine.forMine("en", setOf(EngineChoice.WHISPER_TURBO)))
+        assertEquals(EngineChoice.WHISPER_TURBO, BumpEngine.forMine("es", setOf(EngineChoice.WHISPER_TURBO, EngineChoice.PARAKEET_V3)))
+        // An English wearer isn't moved to Auto Asian: only my own language decides, and
+        // the rule for the rest of the world is Whisper turbo.
+        assertEquals(EngineChoice.WHISPER_TURBO, BumpEngine.forMine("en", setOf(EngineChoice.AUTO_ASIAN, EngineChoice.WHISPER_TURBO)))
     }
 
-    @Test fun everythingElseIsWhisperTurbo() {
-        assertEquals(EngineChoice.WHISPER_TURBO, BumpEngine.forPair("en", "es", setOf(EngineChoice.WHISPER_TURBO)))
-        assertEquals(EngineChoice.WHISPER_TURBO, BumpEngine.forPair("fr", "de", setOf(EngineChoice.WHISPER_TURBO, EngineChoice.PARAKEET_V3)))
-    }
-
-    @Test fun nothingInstalledMeansNothingIsSwitched() {
-        // No 560 MB download starting mid-conversation: the phone keeps its model.
-        assertNull(BumpEngine.forPair("en", "zh", none))
-        assertNull(BumpEngine.forPair("en", "es", setOf(EngineChoice.PARAKEET_V3)))
+    @Test fun myLanguageAloneDecidesNotTheOtherPhones() {
+        // Auto Asian can't hear Spanish, and it isn't installed: turbo is the one that hears me.
+        assertEquals(EngineChoice.WHISPER_TURBO, BumpEngine.forMine("zh", setOf(EngineChoice.WHISPER_TURBO)))
+        // Nothing on the phone that hears me: the model it has stays.
+        assertNull(BumpEngine.forMine("zh", none))
+        assertNull(BumpEngine.forMine("en", setOf(EngineChoice.PARAKEET_V3)))
     }
 
     @Test fun liteIsAlwaysSenseVoice() {
-        assertEquals(EngineChoice.SENSE_VOICE, BumpEngine.forPair("en", "zh", setOf(EngineChoice.AUTO_ASIAN), CapabilityTier.LITE))
-        assertEquals(EngineChoice.SENSE_VOICE, BumpEngine.forPair("en", "es", none, CapabilityTier.LITE))
+        assertEquals(EngineChoice.SENSE_VOICE, BumpEngine.forMine("en", setOf(EngineChoice.AUTO_ASIAN), CapabilityTier.LITE))
+        assertEquals(EngineChoice.SENSE_VOICE, BumpEngine.forMine("es", none, CapabilityTier.LITE))
     }
 }
 
@@ -352,6 +352,18 @@ class BumpTurnsTest {
         assertFalse(BumpTurns.wantsTranslation("yue", "zh"))
         assertFalse(BumpTurns.wantsTranslation("zh", "yue"))
         assertTrue(BumpTurns.wantsTranslation("yue", "en"))
+    }
+
+    @Test fun theDirectionIsPerTurnNotPerPair() {
+        // Two turns from the same phone in different languages: each is translated from
+        // what it says it was, into this wearer's language. Nothing is declared up front.
+        val mine = "en"
+        assertTrue(BumpTurns.wantsTranslation("zh", mine))
+        assertTrue(BumpTurns.wantsTranslation("ja", mine))
+        assertTrue(BumpTurns.wantsTranslation("de", mine))
+        // A Chinese wearer: the English turn needs translating, a Chinese one doesn't.
+        assertTrue(BumpTurns.wantsTranslation("en", "zh"))
+        assertFalse(BumpTurns.wantsTranslation("zh", "zh"))
     }
 
     @Test fun aTurnTheOtherPhoneGrewStaysOneLine() {

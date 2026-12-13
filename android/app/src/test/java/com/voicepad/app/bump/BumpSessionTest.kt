@@ -254,6 +254,35 @@ class BumpSessionTest {
         assertEquals("zh", hello.language)
     }
 
+    @Test fun theDialogCanBeReopenedAfterItIsClosed() {
+        // Opening the sheet starts a session; closing it tears the session down; opening
+        // it again starts a fresh one. One socket each time, none left behind.
+        val s = waiting()
+        s.reset()
+        assertEquals(BumpSession.Phase.IDLE, s.state.value.phase)
+        assertTrue(s.start("zh"))
+        assertEquals(BumpSession.Phase.CONNECTING, s.state.value.phase)
+        assertEquals(2, links.size)
+        assertTrue(links.first().closed)
+        link.open()
+        assertEquals(BumpSession.Phase.WAITING, s.state.value.phase)
+    }
+
+    @Test fun changingMyLanguageWhileWaitingDoesNotDropTheSocket() {
+        val s = waiting()
+        s.setMyLanguage("zh")
+        assertEquals("zh", s.state.value.myLanguage)
+        // Still in the same socket, still waiting.
+        assertEquals(BumpSession.Phase.WAITING, s.state.value.phase)
+        assertEquals(1, links.size)
+        assertFalse(link.closed)
+        // Nothing is said yet; the hello at pairing carries the language chosen now.
+        assertTrue(link.sent.isEmpty())
+        link.receive(PAIRED)
+        val hello = BumpProtocol.decode(link.sent.last()) as BumpProtocol.Message.Hello
+        assertEquals("zh", hello.language)
+    }
+
     @Test fun theSocketIsDisposedWhenTheSessionIsReset() {
         val s = waiting()
         s.reset()

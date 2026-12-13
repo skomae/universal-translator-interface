@@ -131,24 +131,26 @@ copied, edited, re-transcribed and rolled back through its revision history.
     on the listener's side stand-in characters in *their* script flicker
     where the translation will be and resolve into it when it lands.
   - **Two phones (Bump)**: when each person has their own phone and their own
-    earphones, conversation settings offers *Two phones*. Both phones tap
-    **Start bump** and are knocked together once: each phone feels the jolt on
-    its accelerometer, reports it to a small relay
-    (`wss://bump.fr1.x0t.cc/ws`), and the relay pairs the two that knocked at
-    the same moment — no code, no QR, nothing typed, and it works with the
-    screens off. (If location was already allowed for something else, a
-    location rounded to about a kilometre goes with the bump as a matching
-    hint; the app never asks for it.) After that each phone runs its own
-    conversation as usual — its own microphone, its own speech model — and
-    sends each finished turn (`{"t":"turn","text":…,"lang":…}`) to the other.
-    A turn that arrives is shown labelled with the language it was spoken in,
-    translated into the wearer's language on the phone, and read out through
-    the normal voice path, so it lands in that person's own Bluetooth
-    earphones. Nothing moves on its own: **Cancel** leaves the wait, **Stop**
-    ends the conversation on both phones, a dropped link shows *the other
-    phone disconnected* with a **Start bump** button to pair again, and there
-    are no silent retries. The pair follows the usual engine rule (an
-    East-Asian side gets Auto Asian; everything else Whisper turbo).
+    earphones, conversation settings offers *Two phones*. Opening that dialog is
+    the start: the phone joins a small relay's wait pool
+    (`wss://bump.fr1.x0t.cc/ws`) and arms its accelerometer straight away — no
+    button to press. The two phones are then knocked together once: each feels
+    the jolt, reports it, and the relay pairs the two that knocked at the same
+    moment (no code, no QR, nothing typed, works with the screens off; a
+    location rounded to about a kilometre goes with the bump only if location
+    was already allowed, and is never asked for). Closing the dialog before a
+    pairing tears the session down; **Stop** ends a conversation on both phones,
+    and a dropped link offers *Try again* — nothing reconnects by itself.
+    The dialog asks for **your own** language and nothing else (pick it there,
+    preselecting the app's setting): each arriving turn carries the language it
+    was heard in, and is translated into yours, turn by turn — so the other
+    person never has to declare anything. Each phone transcribes its own
+    microphone, so that one language also picks the speech model (East Asian →
+    Auto Asian pipeline, everything else Whisper turbo). A turn that arrives is
+    shown labelled with the language it was spoken in, translated on this phone,
+    and read out through the normal voice path, into that person's own Bluetooth
+    earphones. Changing the language mid-wait or mid-conversation applies to the
+    turns that follow and never drops the connection.
   - **Thinking pause** (conversation settings; Off / 3 / 5 / 8 s, default
     5): a turn that stops mid-sentence — no sentence-ending punctuation, an
     ellipsis, or a last word like "and" / 然后 — is held open instead of

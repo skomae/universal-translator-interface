@@ -338,16 +338,36 @@ class ConversationController(
 
     /**
      * Waits for a bump: joins the relay's pool and starts feeling for the knock.
-     * Listening starts with it — both phones hear their own person from then on —
-     * and the pair is made by bumping the two phones together, not by anything
-     * typed or shown.
+     * This is what opening the two-phone dialog does — opening it is the explicit
+     * start, so there's no second tap — and the pair itself is made by bumping the
+     * two phones together, not by anything typed or shown.
      */
     fun startBump(): Boolean {
         switchToBump()
         if (!bump.start(settings.myLanguage)) return false
         bumpSensor.start(::onJolt)
-        startListening()
         return true
+    }
+
+    /**
+     * The two-phone dialog was opened. Idempotent: a live session (waiting or
+     * paired) is left exactly as it is.
+     */
+    fun openBumpDialog() {
+        if (bump.state.value.running) return
+        startBump()
+    }
+
+    /**
+     * The dialog was closed. A conversation that's already paired outlives the
+     * sheet (the strip and the transcript are the conversation); anything else is
+     * torn down — socket closed, sensor unregistered, back to no session.
+     */
+    fun dismissBumpDialog() {
+        if (bump.state.value.paired) return
+        bump.reset()
+        bumpSensor.stop()
+        restoreModeAfterBump()
     }
 
     /** The phone felt the knock: through the relay inside a millisecond or two. */
@@ -388,6 +408,9 @@ class ConversationController(
         bumpSensor.stop()
         restoreModeAfterBump()
     }
+
+    /** The language picker in the two-phone dialog: mine, and only mine. */
+    fun bumpLanguage(): String = settings.myLanguage
 
     /**
      * In bump mode each phone declares only its own language: changing it names
@@ -627,7 +650,9 @@ class ConversationController(
         }
         val s = host.state.value
         if (settings.mode == ConversationMode.BUMP) {
-            val engine = BumpEngine.forPair(settings.myLanguage, settings.theirLanguage, s.installedEngines, settings.capabilityTier)
+            // My own language decides how my speech is heard; the other phone's speech
+            // arrives as text and is translated, never transcribed here.
+            val engine = BumpEngine.forMine(settings.myLanguage, s.installedEngines, settings.capabilityTier)
             if (engine != null && engine != s.activeEngine) host.setEngineChoice(engine)
             return
         }
@@ -1284,14 +1309,8 @@ class ConversationController(
                 } else {
                     bumpSensor.stop()
                 }
-                val peer = session.peerLanguage
-                if (peer != null && settings.mode == ConversationMode.BUMP && peer != settings.theirLanguage) {
-                    // The other phone just said what it speaks: that's the second half of
-                    // the pair, so packs and the engine can be settled before its first turn.
-                    changeSettings { it.copy(theirLanguage = peer) }
-                    ensureEngineFitsMode()
-                    if (_state.value.visible) prepareTranslation()
-                }
+                // A pairing means the conversation is on: listen to this wearer from here.
+                if (session.paired && settings.mode == ConversationMode.BUMP && !_state.value.listening) startListening()
             }
         }
         scope.launch { bump.turns.collect(::onPeerTurn) }
@@ -1819,7 +1838,13 @@ class ConversationController(
         } else {
             Turn(
                 id = nextTurnId++, session = s.number, speaker = speaker, language = turnLanguage, text = turnText,
-                target = if (mode == ConversationMode.UNIVERSAL) UniversalPipeline.TARGET else ConversationLanguages.target(pair, turnLanguage),
+                target = when (mode) {
+                    ConversationMode.UNIVERSAL -> UniversalPipeline.TARGET
+                    // On two phones your own words are already in your language: the
+                    // other phone translates them into its wearer's, from the same text.
+                    ConversationMode.BUMP -> settings.myLanguage
+                    else -> ConversationLanguages.target(pair, turnLanguage)
+                },
                 // Until the real translation lands, the preview's is better than nothing.
                 translation = _state.value.live?.takeIf { it.language == turnLanguage }?.translation,
                 pending = true,
@@ -1992,6 +2017,16 @@ class ConversationController(
     private fun translate(id: Long, asLanguage: String? = null) {
         translationJobs.remove(id)?.cancel()
         val turn = _state.value.turns.firstOrNull { it.id == id } ?: return
+        // On two phones only the other phone's turns are translated here: your own are
+        // already in the language you speak, and the other phone translates them itself.
+        if (settings.mode == ConversationMode.BUMP && turn.speaker?.source != SpeakerSource.PEER) {
+            _state.update { st ->
+                st.copy(turns = st.turns.map { t ->
+                    if (t.id == id && t.text == turn.text) t.copy(pending = false, translation = null, translationFailed = false) else t
+                })
+            }
+            return
+        }
         val source = turn.text
         val universal = settings.mode == ConversationMode.UNIVERSAL
         // Universal never translates English, and has nothing for languages with no pack:
@@ -2135,7 +2170,10 @@ class ConversationController(
         prepareJob = scope.launch {
             _state.update { it.copy(translation = Readiness.Preparing()) }
             try {
-                if (mode == ConversationMode.UNIVERSAL) {
+                if (mode == ConversationMode.BUMP) {
+                    // No pair to fetch: each arriving turn names its own language, and the
+                    // pack for (that language → mine) is fetched by the turn that needs it.
+                } else if (mode == ConversationMode.UNIVERSAL) {
                     // Only their side's language is known; other sources download on first use.
                     translator.prepareEnglish(their)
                 } else if (a != b) {
@@ -2240,7 +2278,7 @@ class ConversationController(
         // say is guessed at, from the writing system, then from the declared pair.
         val spoken = message.language?.let { LanguageTags.fromModel(it) }?.takeIf { it.isNotBlank() }
             ?: ConversationDetect.byScript(text)
-            ?: settings.theirLanguage
+            ?: mine
         val now = System.currentTimeMillis()
         val last = _state.value.turns.lastOrNull()
         DebugLog.i("BUMP", "peer turn ${spoken}: ${text.take(80)}")

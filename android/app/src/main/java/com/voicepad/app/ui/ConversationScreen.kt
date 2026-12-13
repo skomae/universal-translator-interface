@@ -214,7 +214,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
         if (state.bumpMode && state.bump.phase != BumpSession.Phase.IDLE && state.bump.phase != BumpSession.Phase.CLOSED) {
             BumpStrip(
                 state = state.bump,
-                onOpen = { showBump = true },
+                onOpen = { conversation.openBumpDialog(); showBump = true },
                 onStop = conversation::stopBump,
                 onCancel = conversation::cancelBump,
             )
@@ -384,7 +384,8 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
             onOpenHistory = { showSettings = false; showHistory = true },
             onOpenTripCheck = { showSettings = false; showTripCheck = true },
             onSetNpu = host::setNpuEnabled,
-            onPairPhone = { showSettings = false; showBump = true },
+            // Opening the two-phone sheet is the start: it joins the wait pool as it appears.
+            onPairPhone = { showSettings = false; conversation.openBumpDialog(); showBump = true },
             onDismiss = { showSettings = false },
         )
     }
@@ -392,14 +393,11 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
         BumpSheet(
             state = state.bump,
             myLanguage = settings.myLanguage,
-            theirLanguage = settings.theirLanguage,
-            onStart = {
-                // Waiting again after a failure or a peer leaving: same button, same tap.
-                if (state.bump.retryable) conversation.retryBump() else conversation.startBump()
-            },
-            onCancel = { conversation.cancelBump(); showBump = false },
+            onPickLanguage = conversation::setMyLanguage,
+            // Waiting again after a failure or a peer leaving, on the user's tap.
+            onRetry = { conversation.retryBump() },
             onStop = { conversation.stopBump(); showBump = false },
-            onDismiss = { showBump = false },
+            onDismiss = { conversation.dismissBumpDialog(); showBump = false },
         )
     }
     if (showModels) {
@@ -1792,13 +1790,11 @@ private fun LanguagesSection(
             Text(stringResource(R.string.label_you_speak), Modifier.weight(1f))
             OutlinedButton(onClick = { onPick(Side.MINE) }) { Text(LanguageNames.english(settings.myLanguage)) }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.label_they_speak), Modifier.weight(1f))
-            if (settings.mode == ConversationMode.BUMP) {
-                // On two phones the other side comes from the other phone's own setting,
-                // the moment it joins: it can't be picked from here.
-                Text(LanguageNames.english(settings.theirLanguage), color = muted)
-            } else {
+        // On two phones there is no second language to declare here: every arriving turn
+        // says what language it was heard in, and is translated into the one above.
+        if (settings.mode != ConversationMode.BUMP) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.label_they_speak), Modifier.weight(1f))
                 OutlinedButton(onClick = { onPick(Side.THEIRS) }) { Text(LanguageNames.english(settings.theirLanguage)) }
             }
         }
