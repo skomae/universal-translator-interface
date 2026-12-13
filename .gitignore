@@ -12,7 +12,8 @@
 screenshots/
 
 # Bundled ASR model (563 MB) is fetched at build time by CI with
-# -PbundleModel=true, never committed.
+# -PbundleModel=true, never committed. Fetched once, then kept in the local
+# model cache below; see "Model packs for local builds" in android/README.md.
 android/app/src/main/assets/models/
 
 # Bundled Bergamot zh<->en translation models (~121 MB), fetched at build time
@@ -22,3 +23,13 @@ android/app/src/main/assets/bergamot/
 # Bundled MeloTTS zh/en voice (~167 MB), fetched at build time by CI with
 # -PbundleModel=true, never committed.
 android/app/src/main/assets/voices/
+
+# Locally provisioned model cache, never committed: the ASR archives, TTS
+# voices, Bergamot models, Silero VAD and the sherpa-onnx library, downloaded
+# once from upstream releases or copied off a phone that already has the packs,
+# and reused by every build in this checkout and any worktree pointed at it
+# (-PmodelCache=…). Keeping it out of git keeps the repository cloneable; keeping
+# it on disk is what stops a 1.2 GB re-download — on a China network GitHub and
+# Mozilla's bucket are unreachable. Layout: asr/, voices/, bergamot/, vad/,
+# libs/.
+android/models/
