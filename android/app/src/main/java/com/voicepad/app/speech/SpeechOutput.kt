@@ -284,6 +284,46 @@ class SpeechOutput(private val context: Context) {
         return null // the phone's voice speaks until the download is done
     }
 
+    /** Whether [voice] is on the phone, ready to speak without the network. */
+    fun isInstalled(voice: LocalVoice) = files.isInstalled(voice)
+
+    /**
+     * Installs [voice] now and waits for it (the trip check's "get everything"):
+     * from the model folder or the APK when they have it, else the network.
+     */
+    suspend fun installNow(voice: LocalVoice, progress: (Double) -> Unit = {}) {
+        if (files.isInstalled(voice)) return
+        downloads[voice]?.let { if (it.isActive) { it.join(); if (files.isInstalled(voice)) return } }
+        setVoice(voice, VoiceStatus.Downloading(0.0))
+        try {
+            files.install(voice, progress = progress)
+            setVoice(voice, VoiceStatus.Ready)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            files.discard(voice)
+            setVoice(voice, VoiceStatus.Failed(e.message ?: "Download failed."))
+            throw e
+        }
+    }
+
+    /**
+     * Speaks [text] with [voice] into samples, without playing them (the trip
+     * check's self-test, which then feeds them to the speech models). Returns
+     * the samples and their sample rate; throws if the voice can't speak.
+     */
+    suspend fun synthesizeForTest(voice: LocalVoice, text: String): Pair<FloatArray, Int> = synthMutex.withLock {
+        check(files.isInstalled(voice)) { "${voice.displayName} isn't on the phone." }
+        withContext(Dispatchers.Default) {
+            val synth = loaded.getOrPut(voice) {
+                CrashGuard.during(CrashGuard.Risky.LOCAL_VOICE) { LocalSynthesizer(voice, files.directory(voice)) }
+            }
+            val audio = CrashGuard.during(CrashGuard.Risky.LOCAL_VOICE) { synth.generate(text) }
+                ?: error("${voice.displayName} said nothing.")
+            audio.samples to audio.sampleRate
+        }
+    }
+
     /** Downloads (or unpacks a bundled copy of) a local voice; also offered in settings. */
     fun download(voice: LocalVoice) {
         if (files.isInstalled(voice) || downloads[voice]?.isActive == true) return

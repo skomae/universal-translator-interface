@@ -163,6 +163,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
     val glassesState by glasses.status.collectAsStateWithLifecycle()
     var showSettings by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
+    var showTripCheck by remember { mutableStateOf(false) }
     var showModels by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<Side?>(null) }
     // Universal only: a long press on a message asks what it really was, or pins the pair.
@@ -184,7 +185,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
 
     // There is nowhere else to go, so back pauses listening rather than hiding the screen.
     // (While the history covers it, back belongs to the history.)
-    BackHandler(enabled = state.listening && !showHistory) { conversation.toggleListening() }
+    BackHandler(enabled = state.listening && !showHistory && !showTripCheck) { conversation.toggleListening() }
     // Nobody should have to tap the screen to keep it awake mid-conversation.
     val view = LocalView.current
     DisposableEffect(Unit) {
@@ -295,6 +296,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
         }
         // Full-screen over the conversation, so the strip's History button always lands here.
         if (showHistory) HistoryScreen(host.store, host.pins, onClose = { showHistory = false }, onSay = conversation::say)
+        if (showTripCheck) TripCheckScreen(conversation.tripCheck, host, onClose = { showTripCheck = false })
     }
     }
 
@@ -361,6 +363,8 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
             onToggleGlasses = setGlasses,
             onLookForGlasses = lookForGlasses,
             onOpenHistory = { showSettings = false; showHistory = true },
+            onOpenTripCheck = { showSettings = false; showTripCheck = true },
+            onSetNpu = host::setNpuEnabled,
             onDismiss = { showSettings = false },
         )
     }
@@ -376,6 +380,18 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
 }
 
 internal enum class Side { MINE, THEIRS }
+
+/** One line on what the NPU is doing, under its switch in settings. */
+@Composable
+private fun npuStatusText(status: TranslatorHost.NpuStatus): String = when (status) {
+    TranslatorHost.NpuStatus.Unsupported, TranslatorHost.NpuStatus.Off -> stringResource(R.string.npu_off)
+    TranslatorHost.NpuStatus.NotDownloaded -> stringResource(R.string.npu_not_downloaded)
+    is TranslatorHost.NpuStatus.Downloading -> stringResource(R.string.npu_downloading, (status.progress * 100).toInt())
+    TranslatorHost.NpuStatus.Loading -> stringResource(R.string.npu_loading)
+    TranslatorHost.NpuStatus.Ready -> stringResource(R.string.npu_ready)
+    TranslatorHost.NpuStatus.HeldBack -> stringResource(R.string.npu_held_back)
+    is TranslatorHost.NpuStatus.Failed -> status.message
+}
 
 /** Models that hear languages from all over, not only one pair. */
 private val MULTILINGUAL_ENGINES = setOf(EngineChoice.WHISPER_SMALL, EngineChoice.WHISPER_TURBO)
@@ -1537,6 +1553,8 @@ private fun ConversationSettingsSheet(
     onToggleGlasses: (Boolean) -> Unit,
     onLookForGlasses: () -> Unit,
     onOpenHistory: () -> Unit,
+    onOpenTripCheck: () -> Unit,
+    onSetNpu: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val settings = state.settings
@@ -1544,6 +1562,8 @@ private fun ConversationSettingsSheet(
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
             Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.titleMedium)
+            // First, because travelling without a network depends on it.
+            TripCheckRowInSettings(conversation.tripCheck, onOpenTripCheck)
 
             // region Listening & language
             SectionTitle(stringResource(R.string.settings_section_listening))
@@ -1567,6 +1587,14 @@ private fun ConversationSettingsSheet(
             // region Speech & voice
             SectionTitle(stringResource(R.string.settings_section_speech))
             SpeechModelSection(settings, hostState, onChangeModel, onUseEngine)
+            if (hostState.npu != TranslatorHost.NpuStatus.Unsupported) {
+                ToggleRow(
+                    title = stringResource(R.string.settings_npu),
+                    subtitle = npuStatusText(hostState.npu),
+                    checked = hostState.npuEnabled,
+                    onChange = onSetNpu,
+                )
+            }
             LiteModeSection(conversation, settings)
             ToggleRow(
                 title = stringResource(R.string.settings_identify_voices),
