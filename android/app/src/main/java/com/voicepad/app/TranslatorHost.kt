@@ -3,7 +3,7 @@ package com.voicepad.app
 import android.content.Context
 import androidx.core.content.edit
 import com.voicepad.app.audio.AudioInputs
-import com.voicepad.app.audio.AudioRecorder
+import com.voicepad.recorder.AudioRecorder
 import com.voicepad.app.audio.InputDevice
 import com.voicepad.app.audio.WavFile
 import com.voicepad.app.data.Note

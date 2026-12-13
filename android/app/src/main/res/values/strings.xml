@@ -107,6 +107,9 @@
     <string name="status_glasses_permission">The glasses need permission to use Bluetooth.</string>
     <string name="status_behind">Listening · %1$d s behind</string>
     <string name="status_paused">Paused — tap the microphone to listen.</string>
+    <!-- Another app holds the microphone, or the system muted it: the recording goes quiet, not wrong. -->
+    <string name="status_mic_busy">Another app is using the microphone, so Android is muting this recording.</string>
+    <string name="status_mic_restarting">The microphone stopped delivering audio — restarting it.</string>
 
     <!-- Long press on a message -->
     <string name="hearing_heard_as">Heard as %1$s</string>
@@ -240,6 +243,7 @@
     <string name="settings_widget_pinyin_hint">Show readings next to the Chinese characters, e.g. 汉hàn</string>
     <string name="widget_tap_to_translate">Tap to translate</string>
     <string name="widget_no_audio">No audio</string>
+    <string name="widget_mic_busy">Mic in use</string>
     <string name="cd_drag_to_move">Drag to move</string>
     <string name="cd_pause_translating">Pause translating</string>
 

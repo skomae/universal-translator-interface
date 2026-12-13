@@ -154,12 +154,14 @@ class ConversationService : Service() {
         val listening: Boolean,
         val languages: Pair<String, String>,
         val latest: String,
+        val micBusy: Boolean,
     ) {
         companion object {
             fun from(s: ConversationController.UiState) = NotificationModel(
                 visible = s.visible,
                 listening = s.listening,
                 languages = s.settings.pair,
+                micBusy = s.micBusy,
                 latest = s.stage.turn?.let { turn ->
                     turn.textIn(s.settings.myLanguage) ?: turn.text
                 }.orEmpty(),
@@ -184,7 +186,15 @@ class ConversationService : Service() {
             // A conversation is private: on the lock screen it says nothing until unlocked.
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setContentTitle(title)
-            .setContentText(if (s.listening) latest.ifBlank { "Listening…" } else "Paused")
+            .setContentText(
+                when {
+                    // The microphone is someone else's right now. Said here too, because the
+                    // screen's line can't be seen with the phone in a pocket.
+                    s.listening && s.micBusy -> "Another app has the microphone"
+                    s.listening -> latest.ifBlank { "Listening…" }
+                    else -> "Paused"
+                }
+            )
             .setStyle(NotificationCompat.BigTextStyle().bigText(latest.ifBlank { "Listening…" }))
             .setCategory(CATEGORY_TRANSLATION)
             .addAction(0, if (s.listening) "Pause" else "Listen", actionIntent(ACTION_TOGGLE, 1))

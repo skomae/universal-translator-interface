@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.MediaRecorder
 import android.net.Uri
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
@@ -16,7 +15,6 @@ import com.voicepad.app.DebugLog
 import com.voicepad.app.TranslatorHost
 import com.voicepad.app.TypingBubble
 import com.voicepad.app.WidgetMode
-import com.voicepad.app.audio.AudioRecorder
 import com.voicepad.app.data.Backlog
 import com.voicepad.app.data.Note
 import com.voicepad.app.data.NoteStore
@@ -37,6 +35,8 @@ import com.voicepad.app.transcription.TranslationEngine
 import com.voicepad.app.transcription.EngineChoice
 import com.voicepad.app.transcription.SpeechDetector
 import com.voicepad.app.speech.SpeechOutput
+import com.voicepad.recorder.AudioRecorder
+import com.voicepad.recorder.AudioSources
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import com.voicepad.app.audio.WavFile
@@ -199,6 +199,17 @@ class ConversationController(
         val recordingChannels: Int = 1,
         /** The channels carry the same sound, so voices are told apart by sound instead. */
         val channelsIdentical: Boolean = false,
+        /**
+         * Something else has the microphone — a call, another recorder, the system mute — so
+         * this recording is going nowhere. The recorder never stops or pauses over it; the
+         * screen says so, and [MicNotices] decides which line wins.
+         */
+        val micBusy: Boolean = false,
+        /**
+         * Capture had stalled (Android kept the stream open but delivered nothing) and was
+         * rebuilt; cleared once audio arrives again, so the line is honest about now.
+         */
+        val micRestarted: Boolean = false,
         val translation: Readiness = Readiness.Off,
         val voiceModel: Readiness = Readiness.Off,
         /** The voice model on the phone was damaged and is being fetched again. */
@@ -283,7 +294,7 @@ class ConversationController(
 
     private val prefs = context.getSharedPreferences("conversation", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val recorder = AudioRecorder()
+    private val recorder = AudioRecorder(context)
     private val translator by lazy { EnglishTranslator(context) }
 
     /** The translator, for the trip check's self-tests. */
@@ -951,6 +962,7 @@ class ConversationController(
                     pinyin = settings.widgetPinyin,
                     level = channelLevels.maxOrNull() ?: 0f,
                     noAudio = recorder.captureError != null,
+                    micBusy = s.micBusy,
                 )
                 delay(100)
             }
@@ -1258,6 +1270,13 @@ class ConversationController(
     private var mutedFrom: Int? = null
 
     init {
+        // Another app has the microphone (a call, another recorder) or the system muted it:
+        // the room goes quiet with no error at all. The recorder keeps recording and never
+        // decides what to do about it; this app says why on screen (see [MicNotices]).
+        recorder.onMicBusyChanged = { busy, reason ->
+            DebugLog.w("CONV", if (busy) "mic busy: ${reason ?: "no reason given"}" else "mic free again")
+            _state.update { it.copy(micBusy = busy) }
+        }
         // The translator reads the engine choice the same way the UI does.
         translator.translationEngine = settings.translationEngine
         // A low-memory close while the heavy model was in use is the same
@@ -1465,7 +1484,7 @@ class ConversationController(
         session = s
         muted.clear()
         mutedFrom = if (speech.state.value.playing) 0 else null
-        _state.update { it.copy(recordingChannels = got, channelsIdentical = false, live = null, behindSeconds = 0) }
+        _state.update { it.copy(recordingChannels = got, channelsIdentical = false, live = null, behindSeconds = 0, micRestarted = false) }
         // A new conversation starts the capsule fresh; the carried-over
         // translation stays — it's still the best for these languages.
         widgetText = null
@@ -1477,9 +1496,38 @@ class ConversationController(
             // committed and the count back at 0. A child, so stopping cancels
             // it with the rest.
             launch {
+                // It also watches the stream, since it waits on nothing: a stalled AudioRecord
+                // keeps its state but delivers nothing, and only a new one brings the audio
+                // back (see [MicWatchdog]). Rebuilding says so on screen — a microphone that
+                // went quiet without a word is worse than one that admits it.
+                var lastCount = recorder.sampleCount
+                var lastAdvanceAt = SystemClock.elapsedRealtime()
                 while (isActive) {
                     delay(BACKLOG_TICK_MS)
                     session?.let { publishBacklog(it) }
+                    val count = recorder.sampleCount
+                    val nowMs = SystemClock.elapsedRealtime()
+                    if (count != lastCount) {
+                        lastCount = count
+                        lastAdvanceAt = nowMs
+                        if (_state.value.micRestarted) _state.update { it.copy(micRestarted = false) }
+                    } else if (MicWatchdog.shouldRestart(
+                            nowMs = nowMs,
+                            lastAdvanceMs = lastAdvanceAt,
+                            listening = _state.value.listening && session === s,
+                            running = recorder.isRunning,
+                            paused = recorder.isPaused,
+                        )
+                    ) {
+                        // Retried at most once per interval: the clock resets even when the
+                        // restart itself can't bring the stream back.
+                        lastAdvanceAt = nowMs
+                        DebugLog.w("CONV", "no audio for ${MicWatchdog.NO_AUDIO_RESTART_MS / 1000} s — restarting capture")
+                        _state.update { it.copy(micRestarted = true) }
+                        // Releasing a stuck AudioRecord waits up to 2 s for its read to end:
+                        // never on the main thread.
+                        withContext(Dispatchers.IO) { recorder.restartCapture() }
+                    }
                 }
             }
             while (isActive) {
@@ -1500,13 +1548,17 @@ class ConversationController(
         }
     }
 
-    /** Close talk for one channel; several channels need a source that keeps them apart. */
+    /**
+     * Close talk for one channel; several channels need a source that keeps them apart.
+     * The shared recorder's [AudioSources] speak the same language, so the choice stays
+     * here with the rest of the app's policy.
+     */
     private fun sourceFor(channels: Int) =
-        if (channels == 1) MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.CAMCORDER
+        if (channels == 1) AudioSources.NEAR_FIELD else AudioSources.SPEAKER
 
     fun stopListening() {
         if (!_state.value.listening) return
-        _state.update { it.copy(listening = false, live = null, hearing = false, working = false, behindSeconds = 0) }
+        _state.update { it.copy(listening = false, live = null, hearing = false, working = false, behindSeconds = 0, micBusy = false, micRestarted = false) }
         syncWidget()
         stopBackgroundService()
         liveTranslateJob?.cancel()
