@@ -360,4 +360,14 @@
     <string name="npu_loading">正在加载 NPU 模型…</string>
     <string name="npu_ready">已开启：每句话说完后由 NPU 上的 Qwen3-ASR 识别。</string>
     <string name="npu_held_back">已暂停：NPU 工作时应用意外关闭。</string>
+    <string name="settings_second_screen">第二块屏幕</string>
+    <string name="settings_second_screen_hint">此设备有第二块屏幕（%1$s）。选择翻译时它显示什么。</string>
+    <string name="second_screen_tabletop">桌面</string>
+    <string name="second_screen_book">书本</string>
+    <string name="second_screen_transcript">全文</string>
+    <string name="second_screen_off">关闭</string>
+    <string name="second_screen_tabletop_hint">底座平放、屏幕立起：下屏倒着显示对方的语言，给坐在对面的人看；上屏全给你。</string>
+    <string name="second_screen_book_hint">像书一样横拿：一块屏幕显示你的语言，另一块显示对方的语言。若方向不对，请用下面的旋转调整。</string>
+    <string name="second_screen_transcript_hint">下屏显示双语的完整对话，给你看。</string>
+    <string name="second_screen_off_hint">只使用主屏幕。</string>
 </resources>

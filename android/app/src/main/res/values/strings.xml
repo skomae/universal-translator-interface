@@ -359,4 +359,14 @@
     <string name="npu_loading">Loading the NPU model…</string>
     <string name="npu_ready">On: each finished sentence is transcribed by Qwen3-ASR on the NPU.</string>
     <string name="npu_held_back">Paused: the app closed while the NPU was working.</string>
+    <string name="settings_second_screen">Second screen</string>
+    <string name="settings_second_screen_hint">This device has a second screen (%1$s). Choose what it shows while translating.</string>
+    <string name="second_screen_tabletop">Tabletop</string>
+    <string name="second_screen_book">Book</string>
+    <string name="second_screen_transcript">Transcript</string>
+    <string name="second_screen_off">Off</string>
+    <string name="second_screen_tabletop_hint">Lay the base flat with the lid up: the lower screen shows their language upside down, for the person across the table, and the top screen is all yours.</string>
+    <string name="second_screen_book_hint">Hold it sideways like a book: one screen shows your language, the other theirs, side by side. Use the rotation below if theirs is turned the wrong way.</string>
+    <string name="second_screen_transcript_hint">The lower screen shows the whole conversation in both languages, for you.</string>
+    <string name="second_screen_off_hint">Only the main screen is used.</string>
 </resources>

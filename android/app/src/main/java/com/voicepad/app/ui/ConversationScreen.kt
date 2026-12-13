@@ -205,7 +205,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
     val settings = state.settings
     // Read while drawing, so the microphone level moves the glow without recomposing the text.
     val level = { levels.maxOrNull() ?: 0f }
-    val coverActive = state.cover == ConversationController.Cover.ACTIVE
+    val coverActive = state.cover == ConversationController.Cover.ACTIVE || state.theirsOnSecondScreen
     val controls: @Composable () -> Unit = {
         ControlStrip(
             state = state,
@@ -439,7 +439,7 @@ internal fun SpeakButton(turn: Turn, language: String, tint: Color) {
 private fun LaptopLayout(state: ConversationController.UiState, level: () -> Float, controls: @Composable () -> Unit) {
     val settings = state.settings
     val fold = state.fold
-    val coverActive = state.cover == ConversationController.Cover.ACTIVE
+    val coverActive = state.cover == ConversationController.Cover.ACTIVE || state.theirsOnSecondScreen
     val stage: @Composable (Modifier) -> Unit = { modifier ->
         if (coverActive) {
             StagePane(settings.myLanguage, state, settings.textSize, level, modifier, showHistory = fold == null)
@@ -472,7 +472,7 @@ private fun LaptopLayout(state: ConversationController.UiState, level: () -> Flo
 /** You can't see the cover screen from your side: this says what the other person is looking at. */
 @Composable
 private fun TheirScreenLine(state: ConversationController.UiState) {
-    if (state.cover != ConversationController.Cover.ACTIVE) return
+    if (state.cover != ConversationController.Cover.ACTIVE && !state.theirsOnSecondScreen) return
     val stage = state.stage
     val turn = stage.turn
     val showing = when {
@@ -519,6 +519,34 @@ fun CoverStage(conversation: ConversationController) {
         StagePane(
             state.settings.theirLanguage, state, state.settings.textSize, { levels.maxOrNull() ?: 0f },
             Modifier.fillMaxSize().quarterTurns(state.settings.coverRotation).systemBarsPadding(),
+        )
+    }
+}
+
+/**
+ * The second screen of a dual-screen handheld (the AYN Thor's lower one):
+ * their language turned to face them (tabletop, book), or the whole
+ * conversation upright for you (transcript).
+ */
+@Composable
+fun SecondScreenStage(conversation: ConversationController, modifier: Modifier = Modifier) {
+    val state by conversation.state.collectAsStateWithLifecycle()
+    var levels by remember { mutableStateOf(FloatArray(1)) }
+    LaunchedEffect(state.listening) {
+        while (state.listening) {
+            levels = conversation.channelLevels
+            delay(80)
+        }
+        levels = FloatArray(1)
+    }
+    val settings = state.settings
+    val turns = (settings.secondScreen.quarterTurns + settings.secondRotation).mod(4)
+    when (settings.secondScreen) {
+        com.voicepad.app.conversation.SecondScreenLayout.TRANSCRIPT ->
+            TranscriptPane(state, (settings.textSize * 0.6f).toInt().coerceAtLeast(16), modifier.quarterTurns(turns))
+        else -> StagePane(
+            settings.theirLanguage, state, settings.textSize, { levels.maxOrNull() ?: 0f },
+            modifier.quarterTurns(turns),
         )
     }
 }
@@ -1623,6 +1651,7 @@ private fun ConversationSettingsSheet(
             LayoutSection(conversation, state, muted)
             ThemeSection(hostState, onSetTheme, muted)
             CoverSection(conversation, settings, state, muted)
+            if (state.secondDisplay != null) SecondScreenSection(conversation, settings, state)
             GlassesSection(conversation, settings, glasses, state, onToggleGlasses, onLookForGlasses, muted)
             val systemAnimations = rememberSystemAnimationsOn()
             ToggleRow(
@@ -2059,6 +2088,61 @@ private fun CoverSection(
                 onClick = { conversation.setCoverRotation(turns) },
                 label = { Text("${turns * 90}°") },
             )
+        }
+    }
+}
+
+/** A second built-in screen (AYN Thor): which layout, and a quarter-turn correction. */
+@Composable
+private fun SecondScreenSection(
+    conversation: ConversationController,
+    settings: ConversationController.Settings,
+    state: ConversationController.UiState,
+) {
+    Text(stringResource(R.string.settings_second_screen), modifier = Modifier.padding(top = 14.dp))
+    Text(
+        stringResource(R.string.settings_second_screen_hint, state.secondDisplay ?: ""),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    val options = listOf(
+        com.voicepad.app.conversation.SecondScreenLayout.TABLETOP to R.string.second_screen_tabletop,
+        com.voicepad.app.conversation.SecondScreenLayout.BOOK to R.string.second_screen_book,
+        com.voicepad.app.conversation.SecondScreenLayout.TRANSCRIPT to R.string.second_screen_transcript,
+        com.voicepad.app.conversation.SecondScreenLayout.OFF to R.string.second_screen_off,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+        options.forEach { (layout, label) ->
+            FilterChip(
+                selected = settings.secondScreen == layout,
+                onClick = { conversation.setSecondScreen(layout) },
+                label = { Text(stringResource(label)) },
+            )
+        }
+    }
+    Text(
+        stringResource(
+            when (settings.secondScreen) {
+                com.voicepad.app.conversation.SecondScreenLayout.TABLETOP -> R.string.second_screen_tabletop_hint
+                com.voicepad.app.conversation.SecondScreenLayout.BOOK -> R.string.second_screen_book_hint
+                com.voicepad.app.conversation.SecondScreenLayout.TRANSCRIPT -> R.string.second_screen_transcript_hint
+                com.voicepad.app.conversation.SecondScreenLayout.OFF -> R.string.second_screen_off_hint
+            }
+        ),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 4.dp),
+    )
+    if (settings.secondScreen != com.voicepad.app.conversation.SecondScreenLayout.OFF) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.settings_cover_rotation), Modifier.weight(1f))
+            listOf(0, 1, 2, 3).forEach { turns ->
+                FilterChip(
+                    selected = settings.secondRotation == turns,
+                    onClick = { conversation.setSecondRotation(turns) },
+                    label = { Text("+${turns * 90}°") },
+                )
+            }
         }
     }
 }

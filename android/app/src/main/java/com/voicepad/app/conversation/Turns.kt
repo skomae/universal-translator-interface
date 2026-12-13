@@ -3,6 +3,20 @@ package com.voicepad.app.conversation
 import com.voicepad.app.transcription.LanguageTags
 
 /** How the conversation screen is laid out. */
+/**
+ * What a second built-in screen shows, for dual-screen handhelds like the AYN
+ * Thor (a large lid screen above a small one in the base).
+ */
+enum class SecondScreenLayout(val quarterTurns: Int, val showsTheirs: Boolean) {
+    OFF(0, false),
+    /** Base flat on a table, lid up: the base screen shows their language upside down, for the person across. */
+    TABLETOP(2, true),
+    /** Held sideways like a book: the second screen shows their language turned a quarter, beside yours. */
+    BOOK(1, true),
+    /** The second screen shows the whole conversation, both languages, upright for you. */
+    TRANSCRIPT(0, false),
+}
+
 enum class ConversationLayout(val label: String) {
     /**
      * Subtitles: one full-screen column of English, each line's original small

@@ -124,6 +124,10 @@ class ConversationController(
         val widgetMode: WidgetMode = WidgetMode.OFF,
         /** Annotate the widget's Chinese characters with inline pinyin, e.g. 汉hàn. */
         val widgetPinyin: Boolean = true,
+        /** What a second built-in screen (the AYN Thor's lower one) shows. */
+        val secondScreen: SecondScreenLayout = SecondScreenLayout.TABLETOP,
+        /** Extra quarter turns for the second screen, on top of the layout's own. */
+        val secondRotation: Int = 0,
     ) {
         val pair: Pair<String, String> get() = myLanguage to theirLanguage
     }
@@ -180,6 +184,10 @@ class ConversationController(
         /** Set while a foldable stands half open like a laptop. */
         val fold: FoldLine? = null,
         val cover: Cover = Cover.UNKNOWN,
+        /** A second screen apps can draw on (the AYN Thor's lower screen), by name; null when there's none. */
+        val secondDisplay: String? = null,
+        /** Something is showing on that second screen right now. */
+        val secondActive: Boolean = false,
         /** Channels actually being recorded. */
         val recordingChannels: Int = 1,
         /** The channels carry the same sound, so voices are told apart by sound instead. */
@@ -205,6 +213,9 @@ class ConversationController(
             }
 
         val stage: Stage get() = Stage.of(turns, live, working)
+
+        /** A second built-in screen is showing their side, so this screen can be all yours. */
+        val theirsOnSecondScreen: Boolean get() = secondActive && settings.secondScreen.showsTheirs
     }
 
     companion object {
@@ -293,6 +304,9 @@ class ConversationController(
         widgetMode = prefs.getString("widgetMode", null)?.let { runCatching { WidgetMode.valueOf(it) }.getOrNull() }
             ?: WidgetMode.OFF,
         widgetPinyin = prefs.getBoolean("widgetPinyin", true),
+        secondScreen = prefs.getString("secondScreen", null)?.let { runCatching { SecondScreenLayout.valueOf(it) }.getOrNull() }
+            ?: SecondScreenLayout.TABLETOP,
+        secondRotation = prefs.getInt("secondRotation", 0),
         capabilityTier = CapabilityDetector.current(context),
     )
 
@@ -315,6 +329,8 @@ class ConversationController(
         putString("glassesScope", s.glassesScope.name)
         putString("widgetMode", s.widgetMode.name)
         putBoolean("widgetPinyin", s.widgetPinyin)
+        putString("secondScreen", s.secondScreen.name)
+        putInt("secondRotation", s.secondRotation)
     }
 
     private fun changeSettings(transform: (Settings) -> Settings): Settings {
@@ -536,6 +552,14 @@ class ConversationController(
 
     /** Reported by the activity as the phone's cover screen comes and goes. */
     fun setCover(cover: Cover) = _state.update { it.copy(cover = cover) }
+
+    fun setSecondScreen(layout: SecondScreenLayout) { changeSettings { it.copy(secondScreen = layout) } }
+
+    fun setSecondRotation(quarterTurns: Int) { changeSettings { it.copy(secondRotation = quarterTurns.mod(4)) } }
+
+    /** What [com.voicepad.app.DualScreen] found and is doing. */
+    fun setSecondDisplay(name: String?, active: Boolean) =
+        _state.update { it.copy(secondDisplay = name, secondActive = active && name != null) }
 
     fun dismissMessage() = _state.update { it.copy(message = null) }
 

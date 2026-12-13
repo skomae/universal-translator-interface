@@ -171,13 +171,17 @@ class MainActivity : ComponentActivity() {
             }
         }
         cover = CoverScreen(this, conversation, host).also { it.start() }
+        dualScreen = DualScreen(this, conversation, host).also { it.start() }
     }
 
     private var cover: CoverScreen? = null
+    private var dualScreen: DualScreen? = null
 
     override fun onDestroy() {
         cover?.stop()
         cover = null
+        dualScreen?.stop()
+        dualScreen = null
         super.onDestroy()
     }
 
