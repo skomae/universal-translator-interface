@@ -130,6 +130,27 @@ copied, edited, re-transcribed and rolled back through its revision history.
     While words arrive, the newest few are brightest on the speaker's side;
     on the listener's side stand-in characters in *their* script flicker
     where the translation will be and resolve into it when it lands.
+  - **Two phones (Bump)**: when each person has their own phone and their own
+    earphones, conversation settings offers *Two phones*. Opening that dialog is
+    the start: the phone joins a small relay's wait pool
+    (`wss://bump.fr1.x0t.cc/ws`) and arms its accelerometer straight away — no
+    button to press. The two phones are then knocked together once: each feels
+    the jolt, reports it, and the relay pairs the two that knocked at the same
+    moment (no code, no QR, nothing typed, works with the screens off; a
+    location rounded to about a kilometre goes with the bump only if location
+    was already allowed, and is never asked for). Closing the dialog before a
+    pairing tears the session down; **Stop** ends a conversation on both phones,
+    and a dropped link offers *Try again* — nothing reconnects by itself.
+    The dialog asks for **your own** language and nothing else (pick it there,
+    preselecting the app's setting): each arriving turn carries the language it
+    was heard in, and is translated into yours, turn by turn — so the other
+    person never has to declare anything. Each phone transcribes its own
+    microphone, so that one language also picks the speech model (East Asian →
+    Auto Asian pipeline, everything else Whisper turbo). A turn that arrives is
+    shown labelled with the language it was spoken in, translated on this phone,
+    and read out through the normal voice path, into that person's own Bluetooth
+    earphones. Changing the language mid-wait or mid-conversation applies to the
+    turns that follow and never drops the connection.
   - **Thinking pause** (conversation settings; Off / 3 / 5 / 8 s, default
     5): a turn that stops mid-sentence — no sentence-ending punctuation, an
     ellipsis, or a last word like "and" / 然后 — is held open instead of

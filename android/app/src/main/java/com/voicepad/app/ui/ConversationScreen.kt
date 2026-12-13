@@ -121,6 +121,7 @@ import com.voicepad.app.conversation.ConversationController
 import com.voicepad.app.conversation.ConversationController.Readiness
 import com.voicepad.app.conversation.ConversationLayout
 import com.voicepad.app.conversation.ConversationMode
+import com.voicepad.app.bump.BumpSession
 import com.voicepad.app.conversation.LanguageNames
 import com.voicepad.app.conversation.PinyinRuby
 import com.voicepad.app.conversation.SpeakerRef
@@ -162,7 +163,9 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
     val speechState by conversation.speech.state.collectAsStateWithLifecycle()
     val glassesState by glasses.status.collectAsStateWithLifecycle()
     var showSettings by remember { mutableStateOf(false) }
+    var showBump by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
+    var showTripCheck by remember { mutableStateOf(false) }
     var showModels by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<Side?>(null) }
     // Universal only: a long press on a message asks what it really was, or pins the pair.
@@ -184,7 +187,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
 
     // There is nowhere else to go, so back pauses listening rather than hiding the screen.
     // (While the history covers it, back belongs to the history.)
-    BackHandler(enabled = state.listening && !showHistory) { conversation.toggleListening() }
+    BackHandler(enabled = state.listening && !showHistory && !showTripCheck) { conversation.toggleListening() }
     // Nobody should have to tap the screen to keep it awake mid-conversation.
     val view = LocalView.current
     DisposableEffect(Unit) {
@@ -204,8 +207,18 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
     val settings = state.settings
     // Read while drawing, so the microphone level moves the glow without recomposing the text.
     val level = { levels.maxOrNull() ?: 0f }
-    val coverActive = state.cover == ConversationController.Cover.ACTIVE
+    val coverActive = state.cover == ConversationController.Cover.ACTIVE || state.theirsOnSecondScreen
     val controls: @Composable () -> Unit = {
+        // A live two-phone room says so above the strip — the code, whether the other
+        // phone is there, and the way out of it.
+        if (state.bumpMode && state.bump.phase != BumpSession.Phase.IDLE && state.bump.phase != BumpSession.Phase.CLOSED) {
+            BumpStrip(
+                state = state.bump,
+                onOpen = { conversation.openBumpDialog(); showBump = true },
+                onStop = conversation::stopBump,
+                onCancel = conversation::cancelBump,
+            )
+        }
         ControlStrip(
             state = state,
             hostState = hostState,
@@ -276,7 +289,10 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
                     SubtitlePane(
                         state,
                         Modifier.weight(1f).fillMaxWidth(),
-                        onLongPress = { if (settings.mode == ConversationMode.UNIVERSAL) hearing = it },
+                        onLongPress = { hearing = it },
+                        // In bump mode the reader is whoever is wearing this phone, not an
+                        // English reader: the big line is their own language.
+                        readerLanguage = if (settings.mode == ConversationMode.BUMP) settings.myLanguage else null,
                     )
                     HoldBar(state.hold, Modifier.fillMaxWidth())
                     controls()
@@ -286,7 +302,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
                         state,
                         settings.textSize,
                         Modifier.weight(1f).fillMaxWidth(),
-                        onLongPress = { if (settings.mode == ConversationMode.UNIVERSAL) hearing = it },
+                        onLongPress = { hearing = it },
                     )
                     HoldBar(state.hold, Modifier.fillMaxWidth())
                     controls()
@@ -294,7 +310,8 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
             }
         }
         // Full-screen over the conversation, so the strip's History button always lands here.
-        if (showHistory) HistoryScreen(host.store, onClose = { showHistory = false })
+        if (showHistory) HistoryScreen(host.store, host.pins, onClose = { showHistory = false }, onSay = conversation::say)
+        if (showTripCheck) TripCheckScreen(conversation.tripCheck, host, onClose = { showTripCheck = false })
     }
     }
 
@@ -319,8 +336,12 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
                 picking = null
             },
             onPick = { code ->
-                if (side == Side.MINE) conversation.chooseLanguage(code, settings.theirLanguage)
-                else conversation.chooseLanguage(settings.myLanguage, code)
+                when {
+                    // In bump mode this is the language this phone listens for and speaks.
+                    side == Side.MINE && settings.mode == ConversationMode.BUMP -> conversation.setMyLanguage(code)
+                    side == Side.MINE -> conversation.chooseLanguage(code, settings.theirLanguage)
+                    else -> conversation.chooseLanguage(settings.myLanguage, code)
+                }
                 picking = null
             },
             onDismiss = { picking = null },
@@ -329,6 +350,13 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
     hearing?.let { turn ->
         HearingSheet(
             turn = turn,
+            universal = settings.mode == ConversationMode.UNIVERSAL,
+            phrasePinned = conversation.isPinned(turn),
+            onTogglePhrase = {
+                val now = conversation.togglePin(turn)
+                Toast.makeText(context, if (now) R.string.toast_pinned else R.string.toast_unpinned, Toast.LENGTH_SHORT).show()
+                hearing = null
+            },
             onPickLanguage = { relabeling = turn; hearing = null },
             onPin = { conversation.pinLanguage(turn.language); hearing = null },
             onDismiss = { hearing = null },
@@ -354,7 +382,22 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
             onToggleGlasses = setGlasses,
             onLookForGlasses = lookForGlasses,
             onOpenHistory = { showSettings = false; showHistory = true },
+            onOpenTripCheck = { showSettings = false; showTripCheck = true },
+            onSetNpu = host::setNpuEnabled,
+            // Opening the two-phone sheet is the start: it joins the wait pool as it appears.
+            onPairPhone = { showSettings = false; conversation.openBumpDialog(); showBump = true },
             onDismiss = { showSettings = false },
+        )
+    }
+    if (showBump) {
+        BumpSheet(
+            state = state.bump,
+            myLanguage = settings.myLanguage,
+            onPickLanguage = conversation::setMyLanguage,
+            // Waiting again after a failure or a peer leaving, on the user's tap.
+            onRetry = { conversation.retryBump() },
+            onStop = { conversation.stopBump(); showBump = false },
+            onDismiss = { conversation.dismissBumpDialog(); showBump = false },
         )
     }
     if (showModels) {
@@ -369,6 +412,18 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
 }
 
 internal enum class Side { MINE, THEIRS }
+
+/** One line on what the NPU is doing, under its switch in settings. */
+@Composable
+private fun npuStatusText(status: TranslatorHost.NpuStatus): String = when (status) {
+    TranslatorHost.NpuStatus.Unsupported, TranslatorHost.NpuStatus.Off -> stringResource(R.string.npu_off)
+    TranslatorHost.NpuStatus.NotDownloaded -> stringResource(R.string.npu_not_downloaded)
+    is TranslatorHost.NpuStatus.Downloading -> stringResource(R.string.npu_downloading, (status.progress * 100).toInt())
+    TranslatorHost.NpuStatus.Loading -> stringResource(R.string.npu_loading)
+    TranslatorHost.NpuStatus.Ready -> stringResource(R.string.npu_ready)
+    TranslatorHost.NpuStatus.HeldBack -> stringResource(R.string.npu_held_back)
+    is TranslatorHost.NpuStatus.Failed -> status.message
+}
 
 /** Models that hear languages from all over, not only one pair. */
 private val MULTILINGUAL_ENGINES = setOf(EngineChoice.WHISPER_SMALL, EngineChoice.WHISPER_TURBO)
@@ -416,7 +471,7 @@ internal fun SpeakButton(turn: Turn, language: String, tint: Color) {
 private fun LaptopLayout(state: ConversationController.UiState, level: () -> Float, controls: @Composable () -> Unit) {
     val settings = state.settings
     val fold = state.fold
-    val coverActive = state.cover == ConversationController.Cover.ACTIVE
+    val coverActive = state.cover == ConversationController.Cover.ACTIVE || state.theirsOnSecondScreen
     val stage: @Composable (Modifier) -> Unit = { modifier ->
         if (coverActive) {
             StagePane(settings.myLanguage, state, settings.textSize, level, modifier, showHistory = fold == null)
@@ -449,7 +504,7 @@ private fun LaptopLayout(state: ConversationController.UiState, level: () -> Flo
 /** You can't see the cover screen from your side: this says what the other person is looking at. */
 @Composable
 private fun TheirScreenLine(state: ConversationController.UiState) {
-    if (state.cover != ConversationController.Cover.ACTIVE) return
+    if (state.cover != ConversationController.Cover.ACTIVE && !state.theirsOnSecondScreen) return
     val stage = state.stage
     val turn = stage.turn
     val showing = when {
@@ -501,6 +556,41 @@ fun CoverStage(conversation: ConversationController) {
 }
 
 /**
+ * The second screen of a dual-screen handheld (the AYN Thor's lower one):
+ * their language turned to face them (tabletop, book), or the whole
+ * conversation upright for you (transcript).
+ */
+@Composable
+fun SecondScreenStage(conversation: ConversationController, modifier: Modifier = Modifier) {
+    val state by conversation.state.collectAsStateWithLifecycle()
+    var levels by remember { mutableStateOf(FloatArray(1)) }
+    LaunchedEffect(state.listening) {
+        while (state.listening) {
+            levels = conversation.channelLevels
+            delay(80)
+        }
+        levels = FloatArray(1)
+    }
+    val settings = state.settings
+    val turns = (settings.secondScreen.quarterTurns + settings.secondRotation).mod(4)
+    // On two phones there is no "their language" panel to fill — every turn arrives with
+    // the language it was spoken in — so the transcript is the only honest thing to show.
+    val layout = if (settings.mode == ConversationMode.BUMP) {
+        com.voicepad.app.conversation.SecondScreenLayout.TRANSCRIPT
+    } else {
+        settings.secondScreen
+    }
+    when (layout) {
+        com.voicepad.app.conversation.SecondScreenLayout.TRANSCRIPT ->
+            TranscriptPane(state, (settings.textSize * 0.6f).toInt().coerceAtLeast(16), modifier.quarterTurns(turns))
+        else -> StagePane(
+            settings.theirLanguage, state, settings.textSize, { levels.maxOrNull() ?: 0f },
+            modifier.quarterTurns(turns),
+        )
+    }
+}
+
+/**
  * Subtitles: one full-bleed column, the newest line anchored to the bottom and
  * older ones stacked above it. Each line is English, big; when it was spoken in
  * another language, that original follows small and muted underneath. The
@@ -508,7 +598,13 @@ fun CoverStage(conversation: ConversationController) {
  * as one continuous subtitle.
  */
 @Composable
-internal fun SubtitlePane(state: ConversationController.UiState, modifier: Modifier, onLongPress: (Turn) -> Unit = {}) {
+internal fun SubtitlePane(
+    state: ConversationController.UiState,
+    modifier: Modifier,
+    onLongPress: (Turn) -> Unit = {},
+    /** Whose language the big line is in; null means English, the reader this feed was built for. */
+    readerLanguage: String? = null,
+) {
     val settings = state.settings
     val all = state.turns + listOfNotNull(state.live)
     if (all.isEmpty()) {
@@ -539,6 +635,7 @@ internal fun SubtitlePane(state: ConversationController.UiState, modifier: Modif
                 turn = turn,
                 textSize = settings.textSize,
                 label = who.takeIf { below == null || subtitleWho(below, settings, you, them) != who },
+                readerLanguage = readerLanguage,
                 onLongPress = { onLongPress(turn) },
             )
         }
@@ -547,9 +644,9 @@ internal fun SubtitlePane(state: ConversationController.UiState, modifier: Modif
 
 /** Who is speaking, in the subtitle feed's plain words: never "Speaker 1/2". */
 private fun subtitleWho(turn: Turn, settings: ConversationController.Settings, you: String, them: String): String = when {
-    // Universal has no fixed pair: each turn says what language it is, for a reader
-    // who may not recognise the script at all.
-    settings.mode == ConversationMode.UNIVERSAL -> LanguageNames.label(turn.language)
+    // Universal has no fixed pair, and in bump mode "you" and "them" depend on which
+    // phone is holding the screen: each turn says what language it is instead.
+    settings.mode == ConversationMode.UNIVERSAL || settings.mode == ConversationMode.BUMP -> LanguageNames.label(turn.language)
     turn.language == settings.myLanguage -> you
     turn.language == settings.theirLanguage -> them
     else -> LanguageNames.native(turn.language)
@@ -595,9 +692,15 @@ internal fun subtitleTextScale(chars: Int): Float = when {
 
 /** One subtitle: an accent bar in the speaker's colour, English large, the original small. */
 @Composable
-private fun SubtitleTurn(turn: Turn, textSize: Int, label: String?, onLongPress: () -> Unit = {}) {
+private fun SubtitleTurn(
+    turn: Turn,
+    textSize: Int,
+    label: String?,
+    onLongPress: () -> Unit = {},
+    readerLanguage: String? = null,
+) {
     val accent = if (turn.speaker != null) speakerColor(turn.speaker) else MaterialTheme.colorScheme.primary
-    val english = turn.textIn("en")
+    val english = turn.textIn(readerLanguage ?: "en")
     val untranslatable = turn.untranslatable && english == null
     val big = english ?: turn.text
     // No English yet (still being translated, or still being spoken): the original stands in.
@@ -815,13 +918,15 @@ internal fun TranscriptPane(
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val who = ConversationController.speakerLabel(turn, state.settings.mode, state.settings.myLanguage)
-                        val universal = state.settings.mode == ConversationMode.UNIVERSAL
+                        // Universal and bump mode both name a turn by its language, never by a side.
+                        val byLanguage = state.settings.mode == ConversationMode.UNIVERSAL ||
+                            state.settings.mode == ConversationMode.BUMP
                         val label = when {
-                            universal -> ""
+                            byLanguage -> ""
                             turn.speaker != null -> "$who · "
                             else -> ""
                         }
-                        val name = if (universal) LanguageNames.label(turn.language) else LanguageNames.native(turn.language)
+                        val name = if (byLanguage) LanguageNames.label(turn.language) else LanguageNames.native(turn.language)
                         Text(
                             label + name + if (isLive) stringResource(R.string.suffix_speaking) else "",
                             style = MaterialTheme.typography.labelLarge,
@@ -932,6 +1037,18 @@ internal fun ControlStrip(
             val languages = @Composable { modifier: Modifier ->
                 if (settings.mode == ConversationMode.UNIVERSAL) {
                     UniversalLanguageButton(modifier) { onPick(Side.THEIRS) }
+                } else if (settings.mode == ConversationMode.BUMP) {
+                    // Each phone declares its own language and is told the other's: there's
+                    // no swapping a pair that lives on two phones.
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier, horizontalArrangement = Arrangement.Center) {
+                        LanguageButton(settings.myLanguage) { onPick(Side.MINE) }
+                        Text(
+                            "· ${LanguageNames.native(settings.theirLanguage)}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 6.dp, end = 8.dp),
+                        )
+                    }
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier, horizontalArrangement = Arrangement.Center) {
                         LanguageButton(settings.myLanguage) { onPick(Side.MINE) }
@@ -960,8 +1077,9 @@ internal fun ControlStrip(
                     hold = state.hold, refilled = state.hearing || state.live != null,
                     holdColor = stageColor(state.stage.turn, settings.myLanguage),
                 )
-                // Read translations aloud: on (speaker) or off (crossed out).
-                IconButton(onClick = onToggleSpeak, modifier = Modifier.size(44.dp)) {
+                // Read translations aloud: on (speaker) or off (crossed out). Nothing to
+                // switch on two phones, where the other phone's turns are always read out.
+                if (settings.mode != ConversationMode.BUMP) IconButton(onClick = onToggleSpeak, modifier = Modifier.size(44.dp)) {
                     Icon(
                         if (settings.autoSpeak) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
                         contentDescription = stringResource(if (settings.autoSpeak) R.string.cd_speak_on else R.string.cd_speak_off),
@@ -1350,6 +1468,9 @@ private fun StatusText(text: String, error: Boolean = false, action: String? = n
 @Composable
 private fun HearingSheet(
     turn: Turn,
+    universal: Boolean,
+    phrasePinned: Boolean,
+    onTogglePhrase: () -> Unit,
     onPickLanguage: () -> Unit,
     onPin: () -> Unit,
     onDismiss: () -> Unit,
@@ -1375,11 +1496,17 @@ private fun HearingSheet(
             }
             Spacer(Modifier.height(18.dp))
             HearingAction(
+                title = stringResource(if (phrasePinned) R.string.hearing_unpin_phrase else R.string.hearing_pin_phrase),
+                detail = stringResource(if (phrasePinned) R.string.hearing_unpin_phrase_detail else R.string.hearing_pin_phrase_detail),
+                onClick = onTogglePhrase,
+            )
+            // Telling it what language it really was only applies where any language can be heard.
+            if (universal) HearingAction(
                 title = stringResource(R.string.hearing_other_language),
                 detail = stringResource(R.string.hearing_other_language_detail),
                 onClick = onPickLanguage,
             )
-            if (turn.language != "en") {
+            if (universal && turn.language != "en") {
                 HearingAction(
                     title = stringResource(R.string.hearing_pin_pair, LanguageNames.english(turn.language)),
                     detail = stringResource(R.string.hearing_pin_pair_detail),
@@ -1521,6 +1648,9 @@ private fun ConversationSettingsSheet(
     onToggleGlasses: (Boolean) -> Unit,
     onLookForGlasses: () -> Unit,
     onOpenHistory: () -> Unit,
+    onOpenTripCheck: () -> Unit,
+    onSetNpu: (Boolean) -> Unit,
+    onPairPhone: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val settings = state.settings
@@ -1528,10 +1658,13 @@ private fun ConversationSettingsSheet(
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
             Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.titleMedium)
+            // First, because travelling without a network depends on it.
+            TripCheckRowInSettings(conversation.tripCheck, onOpenTripCheck)
 
             // region Listening & language
             SectionTitle(stringResource(R.string.settings_section_listening))
             LanguagesSection(settings, hostState, onPick, onUseEngine)
+            BumpSection(conversation, state, onPairPhone)
             EngineSection(conversation, settings)
             MicrophoneSection(hostState, settings, micChannels, onSetInput, conversation)
             ThinkingPauseSection(conversation, settings)
@@ -1551,6 +1684,14 @@ private fun ConversationSettingsSheet(
             // region Speech & voice
             SectionTitle(stringResource(R.string.settings_section_speech))
             SpeechModelSection(settings, hostState, onChangeModel, onUseEngine)
+            if (hostState.npu != TranslatorHost.NpuStatus.Unsupported) {
+                ToggleRow(
+                    title = stringResource(R.string.settings_npu),
+                    subtitle = npuStatusText(hostState.npu),
+                    checked = hostState.npuEnabled,
+                    onChange = onSetNpu,
+                )
+            }
             LiteModeSection(conversation, settings)
             ToggleRow(
                 title = stringResource(R.string.settings_identify_voices),
@@ -1579,6 +1720,7 @@ private fun ConversationSettingsSheet(
             LayoutSection(conversation, state, muted)
             ThemeSection(hostState, onSetTheme, muted)
             CoverSection(conversation, settings, state, muted)
+            if (state.secondDisplay != null) SecondScreenSection(conversation, settings, state)
             GlassesSection(conversation, settings, glasses, state, onToggleGlasses, onLookForGlasses, muted)
             val systemAnimations = rememberSystemAnimationsOn()
             ToggleRow(
@@ -1655,9 +1797,13 @@ private fun LanguagesSection(
             Text(stringResource(R.string.label_you_speak), Modifier.weight(1f))
             OutlinedButton(onClick = { onPick(Side.MINE) }) { Text(LanguageNames.english(settings.myLanguage)) }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.label_they_speak), Modifier.weight(1f))
-            OutlinedButton(onClick = { onPick(Side.THEIRS) }) { Text(LanguageNames.english(settings.theirLanguage)) }
+        // On two phones there is no second language to declare here: every arriving turn
+        // says what language it was heard in, and is translated into the one above.
+        if (settings.mode != ConversationMode.BUMP) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.label_they_speak), Modifier.weight(1f))
+                OutlinedButton(onClick = { onPick(Side.THEIRS) }) { Text(LanguageNames.english(settings.theirLanguage)) }
+            }
         }
         if (settings.myLanguage == "en" && settings.theirLanguage == "zh" &&
             settings.capabilityTier == CapabilityTier.FULL &&
@@ -1678,6 +1824,53 @@ private fun LanguagesSection(
                 }
             }
         }
+    }
+}
+
+/**
+ * Two phones: the pairing option. Its own line rather than a third entry in the
+ * language picker, because it changes where the other person's speech comes
+ * from, not just which language it's in.
+ */
+@Composable
+private fun BumpSection(
+    conversation: ConversationController,
+    state: ConversationController.UiState,
+    onPairPhone: () -> Unit,
+) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val bump = state.bump
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 14.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.bump_title))
+            Text(
+                stringResource(R.string.bump_settings_hint),
+                style = MaterialTheme.typography.bodySmall, color = muted,
+            )
+            val live = when (bump.phase) {
+                BumpSession.Phase.PAIRED -> bump.peerName?.let { stringResource(R.string.bump_paired, it) }
+                    ?: stringResource(R.string.bump_paired_unnamed)
+                BumpSession.Phase.WAITING -> stringResource(R.string.bump_waiting)
+                BumpSession.Phase.CONNECTING -> stringResource(R.string.bump_connecting)
+                BumpSession.Phase.PEER_LEFT -> stringResource(R.string.bump_peer_left)
+                BumpSession.Phase.FAILED -> stringResource(R.string.bump_failed)
+                else -> null
+            }
+            if (live != null) {
+                Text(
+                    live,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (bump.phase == BumpSession.Phase.PAIRED) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+        if (bump.paired) {
+            TextButton(onClick = conversation::stopBump) { Text(stringResource(R.string.bump_stop)) }
+        } else if (bump.running) {
+            TextButton(onClick = conversation::cancelBump) { Text(stringResource(R.string.bump_cancel)) }
+        }
+        TextButton(onClick = onPairPhone) { Text(stringResource(R.string.bump_settings_open)) }
     }
 }
 
@@ -2015,6 +2208,61 @@ private fun CoverSection(
                 onClick = { conversation.setCoverRotation(turns) },
                 label = { Text("${turns * 90}°") },
             )
+        }
+    }
+}
+
+/** A second built-in screen (AYN Thor): which layout, and a quarter-turn correction. */
+@Composable
+private fun SecondScreenSection(
+    conversation: ConversationController,
+    settings: ConversationController.Settings,
+    state: ConversationController.UiState,
+) {
+    Text(stringResource(R.string.settings_second_screen), modifier = Modifier.padding(top = 14.dp))
+    Text(
+        stringResource(R.string.settings_second_screen_hint, state.secondDisplay ?: ""),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    val options = listOf(
+        com.voicepad.app.conversation.SecondScreenLayout.TABLETOP to R.string.second_screen_tabletop,
+        com.voicepad.app.conversation.SecondScreenLayout.BOOK to R.string.second_screen_book,
+        com.voicepad.app.conversation.SecondScreenLayout.TRANSCRIPT to R.string.second_screen_transcript,
+        com.voicepad.app.conversation.SecondScreenLayout.OFF to R.string.second_screen_off,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+        options.forEach { (layout, label) ->
+            FilterChip(
+                selected = settings.secondScreen == layout,
+                onClick = { conversation.setSecondScreen(layout) },
+                label = { Text(stringResource(label)) },
+            )
+        }
+    }
+    Text(
+        stringResource(
+            when (settings.secondScreen) {
+                com.voicepad.app.conversation.SecondScreenLayout.TABLETOP -> R.string.second_screen_tabletop_hint
+                com.voicepad.app.conversation.SecondScreenLayout.BOOK -> R.string.second_screen_book_hint
+                com.voicepad.app.conversation.SecondScreenLayout.TRANSCRIPT -> R.string.second_screen_transcript_hint
+                com.voicepad.app.conversation.SecondScreenLayout.OFF -> R.string.second_screen_off_hint
+            }
+        ),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 4.dp),
+    )
+    if (settings.secondScreen != com.voicepad.app.conversation.SecondScreenLayout.OFF) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.settings_cover_rotation), Modifier.weight(1f))
+            listOf(0, 1, 2, 3).forEach { turns ->
+                FilterChip(
+                    selected = settings.secondRotation == turns,
+                    onClick = { conversation.setSecondRotation(turns) },
+                    label = { Text("+${turns * 90}°") },
+                )
+            }
         }
     }
 }
