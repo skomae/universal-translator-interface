@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -50,7 +51,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -98,6 +102,8 @@ object TypingBubble {
         val translation: String? = null,
         /** Annotate the text's Chinese characters with inline pinyin, e.g. 汉hàn. */
         val pinyin: Boolean = false,
+        /** The large size: wider, bigger text, more lines shown at once. */
+        val large: Boolean = false,
         /** No audio is arriving while translating (the microphone stopped delivering). */
         val noAudio: Boolean = false,
         val level: Float = 0f,
@@ -147,6 +153,11 @@ object TypingBubble {
                 .let { if (it > 0) app.resources.getDimensionPixelSize(it) else 0 }
             y = statusBarHeight + (12 * app.resources.displayMetrics.density).toInt()
         }
+        // When the capsule changes width (it grows with text, and more in the
+        // large size), clamp it back on screen so it never ends up half off an edge.
+        compose.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if (right - left != oldRight - oldLeft) move(0f, 0f)
+        }
         val wm = app.getSystemService(WindowManager::class.java)
         wm.addView(compose, params)
         manager = wm
@@ -159,6 +170,7 @@ object TypingBubble {
         text: String,
         translation: String? = null,
         pinyin: Boolean = false,
+        large: Boolean = false,
         level: Float,
         noAudio: Boolean = false,
     ) {
@@ -167,6 +179,7 @@ object TypingBubble {
             text = text,
             translation = translation,
             pinyin = pinyin,
+            large = large,
             noAudio = noAudio,
             level = level.coerceIn(0f, 1f),
         )
@@ -217,6 +230,42 @@ private const val TEXT_LINGER_MS = 1200L
 /** Duration of the grow/shrink size animation, so the bubble doesn't jump between sizes. */
 private const val GROW_MS = 20
 
+/** Widest the capsule grows: the normal size, and the "Large widget" size. */
+private val NORMAL_MAX_WIDTH = 200.dp
+private val LARGE_MAX_WIDTH = 340.dp
+
+/** Lines of live text and of translation the large capsule shows. */
+private const val LARGE_TEXT_LINES = 6
+private const val LARGE_TRANSLATION_LINES = 4
+
+/**
+ * Shows the last [maxLines] lines of [text] that fit the width, so the
+ * newest words stay in view. (A plain maxLines cuts from the end, which
+ * would hide the newest words once the tail is longer than the box.)
+ */
+@Composable
+private fun LastLinesText(text: String, style: TextStyle, color: Color, maxLines: Int) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val measurer = rememberTextMeasurer()
+        val width = constraints.maxWidth
+        val visible = remember(text, style, width, maxLines) {
+            runCatching {
+                val layout = measurer.measure(text, style, constraints = Constraints(maxWidth = width))
+                if (layout.lineCount <= maxLines) text
+                else text.substring(layout.getLineStart(layout.lineCount - maxLines)).trimStart()
+            }.getOrDefault(text)
+        }
+        Text(
+            visible,
+            style = style,
+            color = color,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
 @Composable
 private fun Bubble(ui: TypingBubble.Ui) {
     // Debounce the shrink so a brief gap in the live text (a pause between
@@ -240,7 +289,7 @@ private fun Bubble(ui: TypingBubble.Ui) {
         contentColor = Color.White,
         shadowElevation = 8.dp,
         modifier = Modifier
-            .widthIn(max = 200.dp)
+            .widthIn(max = if (ui.large) LARGE_MAX_WIDTH else NORMAL_MAX_WIDTH)
             .animateContentSize(animationSpec = tween(GROW_MS)),
     ) {
         when {
@@ -308,8 +357,11 @@ private fun ExpandedBubble(text: String, ui: TypingBubble.Ui) {
         // second, smaller line.
         val translation = ui.translation?.takeIf { it.isNotBlank() }
         // The tail with inline pinyin when the setting is on; Chinese-free text is unchanged.
-        val shown = remember(text, ui.pinyin) {
-            val tail = text.takeLast(90)
+        // The large size shows more of the tail, in more lines and bigger text.
+        val textTail = if (ui.large) 260 else 90
+        val translationTail = 220
+        val shown = remember(text, ui.pinyin, textTail) {
+            val tail = text.takeLast(textTail)
             if (ui.pinyin) DeviceRomanizer.inlinePinyin(tail) ?: tail else tail
         }
         Column(
@@ -318,24 +370,43 @@ private fun ExpandedBubble(text: String, ui: TypingBubble.Ui) {
                 .clickable { TypingBubble.open() }
                 .padding(vertical = 4.dp),
         ) {
-            Text(
-                shown,
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (translation != null) {
-                Spacer(Modifier.height(2.dp))
+            if (ui.large) {
+                LastLinesText(
+                    shown,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = Color.White,
+                    maxLines = LARGE_TEXT_LINES,
+                )
+            } else {
                 Text(
-                    translation.takeLast(90),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.66f),
+                    shown,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+            if (translation != null) {
+                if (ui.large) {
+                    Spacer(Modifier.height(6.dp))
+                    LastLinesText(
+                        translation.takeLast(translationTail),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = Color.White.copy(alpha = 0.75f),
+                        maxLines = LARGE_TRANSLATION_LINES,
+                    )
+                } else {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        translation.takeLast(90),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.66f),
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
 

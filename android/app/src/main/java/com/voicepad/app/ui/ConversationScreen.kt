@@ -2131,6 +2131,12 @@ private fun WidgetSection(
         checked = settings.widgetPinyin,
         onChange = conversation::setWidgetPinyin,
     )
+    ToggleRow(
+        title = stringResource(R.string.settings_widget_large),
+        subtitle = stringResource(R.string.settings_widget_large_hint),
+        checked = settings.widgetLarge,
+        onChange = conversation::setWidgetLarge,
+    )
 }
 
 @StringRes

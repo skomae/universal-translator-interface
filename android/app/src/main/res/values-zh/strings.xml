@@ -239,6 +239,8 @@
     <string name="widget_mode_always_hint">一个小小的悬浮窗始终显示在其他应用上。</string>
     <string name="settings_widget_pinyin">悬浮窗中显示拼音</string>
     <string name="settings_widget_pinyin_hint">在汉字旁边标出读音，例如 汉hàn</string>
+    <string name="settings_widget_large">大号悬浮窗</string>
+    <string name="settings_widget_large_hint">更宽的悬浮窗，字更大，一次显示更多内容</string>
     <string name="widget_tap_to_translate">点按开始翻译</string>
     <string name="widget_no_audio">没有声音</string>
     <string name="cd_drag_to_move">拖动以移动</string>
