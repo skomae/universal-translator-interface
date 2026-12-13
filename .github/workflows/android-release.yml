@@ -93,7 +93,8 @@ jobs:
       # Three APKs of the same app version:
       #   - lite: downloads its models on first use (small).
       #   - zh-en: bundles the Chinese<->English pair + voice (offline zh<->en).
-      #   - full (unsuffixed): also bundles Whisper turbo for universal mode.
+      #   - full (unsuffixed): the same bundled zh<->en pair under the main app id.
+      #     Whisper turbo is no longer bundled: universal mode downloads it on first use.
       # Build lite first, while the bundleModel assets have not been downloaded
       # into the working tree yet.
       - name: Build lite release APK (downloads its models on first use)
@@ -110,10 +111,10 @@ jobs:
         shell: bash
         run: cp app/build/outputs/apk/zhen/app-zhen.apk "UniversalTranslator-${{ steps.version.outputs.name }}-zh-en.apk"
 
-      - name: Build universal release APK (adds Whisper turbo for all languages)
-        run: ./gradlew assembleRelease -PbundleModel=true -PbundleUniversal=true --no-daemon
+      - name: Build full release APK (bundles the zh<->en pair; Whisper turbo downloads on demand)
+        run: ./gradlew assembleRelease -PbundleModel=true --no-daemon
 
-      - name: Name the universal APK
+      - name: Name the full APK
         shell: bash
         run: cp app/build/outputs/apk/release/app-release.apk "UniversalTranslator-${{ steps.version.outputs.name }}.apk"
 
@@ -162,7 +163,7 @@ jobs:
           body: |
             Android APKs for Universal Translator Interface ${{ steps.version.outputs.name }}. Same version; pick the one that fits and open it on your phone (allow installs from this source when asked).
 
-            - `UniversalTranslator-${{ steps.version.outputs.name }}.apk` — **full**: bundles speech recognition for all languages (Whisper turbo) plus the Chinese↔English pair (SenseVoice + Parakeet), Bergamot translation and both voices (MeloTTS + Kitten). Works offline from the first conversation. Largest download.
+            - `UniversalTranslator-${{ steps.version.outputs.name }}.apk` — **full**: bundles the Chinese↔English pair (SenseVoice + Parakeet), Bergamot translation and both voices (MeloTTS + Kitten). Works offline from the first conversation. Universal (all-languages) mode downloads Whisper turbo on first use, or from Settings → Trip check.
             - `UniversalTranslator-${{ steps.version.outputs.name }}-zh-en.apk` — **Universal zh-en**: a separate app (its own id `com.universaltranslator.app.zhen`), so it installs *beside* the full app if you want both. Bundles the Chinese↔English pair (SenseVoice + Parakeet), Bergamot and both voices, all offline. Universal (all-languages) mode downloads Whisper turbo on first use.
             - `UniversalTranslator-${{ steps.version.outputs.name }}-lite.apk` — **lite**: small download; the models and voice fetch once, on first use, over Wi-Fi.
 
