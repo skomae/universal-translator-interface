@@ -209,7 +209,7 @@ class TripCheck(
                 Item.TRANSLATE_GOOGLE -> conversation.translatorForChecks.downloadPack("zh")
                 Item.VOICE_CHINESE -> conversation.speech.installNow(LocalVoice.MELO_ZH, progress)
                 Item.VOICE_ENGLISH -> conversation.speech.installNow(LocalVoice.KITTEN_EN, progress)
-                Item.SPEAKER_ID -> SpeakerEmbedder.load(context) { p -> progress(p) }.release()
+                Item.SPEAKER_ID -> SpeakerEmbedder.installWhole(context, progress)
                 Item.VOICE_DETECTOR, Item.TRANSLATE_OFFLINE, Item.PINYIN, Item.LANGUAGE_ID -> Unit
             }
             set(item, Status.Present)
@@ -257,7 +257,9 @@ class TripCheck(
         }
         test(Item.SPEAKER_ID) {
             val voice = chinese?.samples ?: error("Needs the Chinese voice to test.")
-            val embedder = SpeakerEmbedder.load(context) {}
+            // Offline, a damaged model can't be fetched again: better to fail here than on the trip.
+            SpeakerEmbedder.installWhole(context) {}
+            val embedder = SpeakerEmbedder.load(context, onDamaged = {}) {}
             try {
                 checkNotNull(withContext(Dispatchers.Default) { embedder.embed(voice) }) { "Couldn't fingerprint a voice." }
             } finally {

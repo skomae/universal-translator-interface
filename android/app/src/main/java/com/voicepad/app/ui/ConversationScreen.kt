@@ -1342,6 +1342,7 @@ private fun StatusLines(
                         v.progress?.let {
                             stringResource(
                                 if (v.source == InstallSource.LOCAL) R.string.status_voice_model_installing
+                                else if (state.voiceModelDamaged) R.string.status_voice_model_damaged
                                 else R.string.status_voice_model_downloading,
                                 (it * 100).toInt(),
                             )

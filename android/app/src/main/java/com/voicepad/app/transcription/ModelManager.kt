@@ -1,13 +1,15 @@
 package com.voicepad.app.transcription
 
 import android.content.Context
+import com.voicepad.models.ModelSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FilterInputStream
 import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 
 /** Where an install's files come from: the phone already has them, or they're being fetched. */
 enum class InstallSource { LOCAL, NETWORK }
@@ -15,6 +17,9 @@ enum class InstallSource { LOCAL, NETWORK }
 /** Downloads and unpacks sherpa-onnx model archives into app storage. */
 class ModelManager(private val context: Context) {
     private val modelsDir = File(context.filesDir, "models").apply { mkdirs() }
+    private val downloads = ModelDownloads.get(context)
+    /** One install per archive: a cancelled one may still be stopping when the next begins. */
+    private val installing = ConcurrentHashMap<String, Mutex>()
 
     fun directory(choice: EngineChoice) = directory(choice.archive)
 
@@ -51,28 +56,43 @@ class ModelManager(private val context: Context) {
     }
 
     private suspend fun installOne(choice: EngineChoice, onSource: (InstallSource) -> Unit, progress: (Double) -> Unit) =
-        install(choice.archive, choice.downloadUrl, ::wanted, progress, onSource)
+        install(choice.archive, choice.source, choice.shortName, ::wanted, progress, onSource)
 
     /**
      * Installs the model for [archive], in the order that avoids the network:
      * an unpacked copy in the user's model folder, a raw `.tar.bz2` dropped in
-     * that folder, the copy bundled in the APK, then the `.tar.bz2` at [url].
+     * that folder, the copy bundled in the APK, then the `.tar.bz2` at [source].
      *
      * Only the files [keep] accepts (by path below the archive's top folder)
-     * are kept. [progress] reports 0..1. [onSource] reports where the files
-     * come from as each source settles: [InstallSource.LOCAL] once the
+     * are kept. [title] names the model in the download notification.
+     * [progress] reports 0..1. [onSource] reports where the files come from as
+     * each source settles: [InstallSource.LOCAL] once the
      * model-folder copy, the folder's `.tar.bz2` or the APK asset is in hand,
-     * [InstallSource.NETWORK] before the download at [url]. A source that
+     * [InstallSource.NETWORK] before the download from [source]. A source that
      * turns out damaged is followed by the next one's report.
      */
     suspend fun install(
         archive: String,
-        url: String,
+        source: ModelSource,
+        title: String,
         keep: (String) -> Boolean,
         progress: (Double) -> Unit,
         onSource: (InstallSource) -> Unit = {},
+    ) = installing.getOrPut(archive) { Mutex() }.withLock {
+        if (isInstalled(archive)) return@withLock
+        installFromBestSource(archive, source, title, keep, progress, onSource)
+        // Installed another way, the start of an earlier download is no longer needed.
+        downloads.discard(source)
+    }
+
+    private suspend fun installFromBestSource(
+        archive: String,
+        source: ModelSource,
+        title: String,
+        keep: (String) -> Boolean,
+        progress: (Double) -> Unit,
+        onSource: (InstallSource) -> Unit,
     ) = withContext(Dispatchers.IO) {
-        if (isInstalled(archive)) return@withContext
         val target = directory(archive)
         val folder = ModelFolder.get(context)
         // A copy kept in the user's model folder (e.g. from before a reinstall) beats downloading.
@@ -111,19 +131,17 @@ class ModelManager(private val context: Context) {
         }
 
         onSource(InstallSource.NETWORK)
-        val connection = URL(url).openConnection() as HttpURLConnection
-        connection.instanceFollowRedirects = true
-        connection.connectTimeout = 30_000
-        connection.readTimeout = 60_000
         try {
-            check(connection.responseCode == 200) { "Model download failed (HTTP ${connection.responseCode})." }
-            val total = connection.contentLengthLong
-            val counting = CountingInputStream(connection.inputStream.buffered(1 shl 16)) { read ->
-                if (total > 0) progress((read.toDouble() / total).coerceAtMost(0.999))
+            downloads.fetchAndUnpack(source, title, progress) { input ->
+                // Runs again if the download has to start over.
+                target.deleteRecursively()
+                target.mkdirs()
+                TarBz2.unpack(input, target, keep)
             }
-            TarBz2.unpack(counting, target, keep)
-        } finally {
-            connection.disconnect()
+        } catch (e: Throwable) {
+            // What was downloaded is kept; unpacking begins again from that.
+            target.deleteRecursively()
+            throw e
         }
         finish(archive, target, folder)
         progress(1.0)

@@ -5,13 +5,10 @@ import com.voicepad.app.CrashGuard
 import com.voicepad.app.DebugLog
 import com.voicepad.engine.Npu
 import com.voicepad.engine.Qwen3Asr
+import com.voicepad.models.ModelSource
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
-import java.security.MessageDigest
 
 /**
  * Whether this phone's Hexagon NPU may run speech recognition. voicepad-core's
@@ -106,77 +103,22 @@ class NpuModelFiles(private val context: Context) {
         File(directory, MARKER).delete()
         directory.mkdirs()
         onSource(InstallSource.NETWORK)
+        val fetcher = ModelDownloads.get(context).fetcher
         val total = totalBytes.toDouble()
         var before = 0L
         for (file in Qwen3Asr.FILES) {
             val target = File(directory, file.name)
-            if (target.length() != file.bytes || sha256(target) != file.sha256) {
-                download(file.url, target, file.bytes) { got -> progress(((before + got) / total).coerceAtMost(0.999)) }
-                val sha = sha256(target)
-                if (sha != file.sha256) {
-                    target.delete()
-                    error("${file.name} didn't download correctly (checksum mismatch). Try again.")
-                }
+            val source = ModelSource(file.url, file.bytes, file.sha256)
+            val fetched = fetcher.fetch(source, target, Qwen3NpuEngine.DISPLAY_NAME) { done ->
+                progress(((before + done * file.bytes) / total).coerceAtMost(0.999))
             }
+            // The NPU's driver closes the app on a damaged model, so this one waits for its check.
+            check(fetched.whole.await()) { "${file.name} arrived damaged. Try again." }
             before += file.bytes
         }
         File(directory, MARKER).writeText("verified")
         folder.saveLater(path, directory)
         progress(1.0)
-    }
-
-    /** Downloads [url] into [target], resuming a partial `.part` file where the server allows it. */
-    private suspend fun download(url: String, target: File, expected: Long, progress: (Long) -> Unit) {
-        val part = File(target.path + ".part")
-        val have = part.length().takeIf { part.exists() && it < expected } ?: 0L
-        val connection = URL(url).openConnection() as HttpURLConnection
-        connection.instanceFollowRedirects = true
-        connection.connectTimeout = 30_000
-        connection.readTimeout = 60_000
-        if (have > 0) connection.setRequestProperty("Range", "bytes=$have-")
-        try {
-            val code = connection.responseCode
-            check(code == 200 || code == 206) { "NPU model download failed (HTTP $code)." }
-            val append = code == 206 && have > 0
-            var read = if (append) have else 0L
-            var reported = 0L
-            connection.inputStream.buffered(1 shl 16).use { input ->
-                java.io.FileOutputStream(part, append).use { out ->
-                    val buffer = ByteArray(1 shl 16)
-                    while (true) {
-                        kotlin.coroutines.coroutineContext.ensureActive()
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        out.write(buffer, 0, n)
-                        read += n
-                        if (read - reported > 1 shl 20) {
-                            reported = read
-                            progress(read)
-                        }
-                    }
-                    out.fd.sync()
-                }
-            }
-            check(part.length() == expected) { "NPU model download was cut off. Try again." }
-            target.delete()
-            check(part.renameTo(target)) { "Couldn't save the NPU model." }
-        } finally {
-            connection.disconnect()
-        }
-    }
-
-    private fun sha256(file: File): String? {
-        if (!file.exists()) return null
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().buffered(1 shl 16).use { input ->
-            val buffer = ByteArray(1 shl 16)
-            while (true) {
-                val n = input.read(buffer)
-                if (n < 0) break
-                digest.update(buffer, 0, n)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     companion object {

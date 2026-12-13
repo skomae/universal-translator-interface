@@ -29,6 +29,7 @@ plugins {
 //   models/bergamot/<name>            Bergamot NMT   -> assets/bergamot/
 //   models/vad/silero_vad.onnx        VAD            -> assets/
 //   models/libs/sherpa-onnx-*.aar     speech library -> app/libs/
+//   models/libs/voicepad-models-*.aar downloader     -> app/libs/
 //
 // A file already cached is hard-linked into the asset dir (copied across
 // volumes), so a fresh worktree, `git clean -xdf` or a deleted APK costs no
@@ -39,7 +40,7 @@ plugins {
 // (the default, and the lite APK CI publishes) never touches any of it; with
 // -PbundleModel=true a pack that is neither cached nor downloadable fails the
 // fetch rather than shipping an APK that lies about being offline-capable.
-// Only the sherpa-onnx AAR is needed to compile at all.
+// Only the two AARs are needed to compile at all.
 val modelCache: File = run {
     val override = (findProperty("modelCache") as String?) ?: System.getenv("UNIVERSAL_MODEL_CACHE")
     if (override.isNullOrBlank()) rootProject.file("models")
@@ -145,6 +146,34 @@ val downloadEngine by tasks.registering {
         if (sha != engineSha256) {
             target.delete()
             throw GradleException("${target.name} isn't the expected file: SHA-256 $sha, not $engineSha256.")
+        }
+    }
+}
+
+// Model downloads that survive a dropped connection or a closed app, shared
+// with the sibling apps. Fetched like the library above, against a pinned hash.
+val modelsLibraryVersion = "0.2.0"
+val modelsLibrarySha256 = "c4358aab20fa85f7d16542a6ed3c714dde37581d6e2c8ac531d31207584ab29b"
+val modelsLibraryAar = layout.projectDirectory.file("libs/voicepad-models-$modelsLibraryVersion.aar")
+
+val downloadModelsLibrary by tasks.registering {
+    description = "Downloads the shared model download library."
+    val target = modelsLibraryAar.asFile
+    outputs.file(target)
+    onlyIf { target.length() == 0L }
+    doLast {
+        val cached = File(modelCache, "libs/${target.name}")
+        if (cached.isFile && sha256(cached) != modelsLibrarySha256) cached.delete()
+        provision(
+            "https://github.com/skomae/voicepad-core/releases/download/models-v$modelsLibraryVersion/${target.name}",
+            cached,
+            target,
+        )
+        val actual = sha256(target)
+        if (actual != modelsLibrarySha256) {
+            target.delete()
+            cached.delete()
+            error("${target.name} isn't the expected file: SHA-256 $actual, not $modelsLibrarySha256.")
         }
     }
 }
@@ -350,7 +379,7 @@ val downloadBundledBergamotModels by tasks.registering {
     }
 }
 
-tasks.named("preBuild") { dependsOn(downloadSherpaOnnx, downloadEngine, downloadSileroVad, downloadBundledAsrModel, downloadBundledVoices, downloadBundledBergamotModels) }
+tasks.named("preBuild") { dependsOn(downloadSherpaOnnx, downloadEngine, downloadModelsLibrary, downloadSileroVad, downloadBundledAsrModel, downloadBundledVoices, downloadBundledBergamotModels) }
 
 /**
  * What the local model cache holds, and what a bundleModel build would have to
@@ -463,6 +492,7 @@ kotlin {
 dependencies {
     implementation(files(sherpaOnnxAar))
     implementation(files(engineAar))
+    implementation(files(modelsLibraryAar))
 
     implementation(platform("androidx.compose:compose-bom:2025.12.01"))
     implementation("androidx.compose.ui:ui")
