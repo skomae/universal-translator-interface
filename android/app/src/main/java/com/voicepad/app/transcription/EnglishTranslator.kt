@@ -3,6 +3,8 @@ package com.voicepad.app.transcription
 import android.content.Context
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.common.model.RemoteModelManager
+import com.google.mlkit.nl.translate.TranslateRemoteModel
 import com.google.mlkit.nl.languageid.LanguageIdentification
 import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
@@ -14,6 +16,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -121,8 +124,7 @@ class EnglishTranslator(private val context: Context) {
     private suspend fun mlKitEnglish(from: String, text: String): String {
         restorePacks()
         val translator = englishClient(from)
-        translator.downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
-        savePacks()
+        ensurePacks(listOf(from, "en"), translator)
         return translator.translate(text).await()
     }
 
@@ -143,9 +145,76 @@ class EnglishTranslator(private val context: Context) {
     private suspend fun mlKitTranslate(from: String, to: String, text: String): String {
         restorePacks()
         val client = pairClient(from, to)
-        client.downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
-        savePacks()
+        ensurePacks(listOf(from, to), client)
         return client.translate(text).await()
+    }
+
+    /**
+     * Makes sure [client]'s packs are on the phone without ever waiting on a
+     * network that may be blocked: when every pack is already downloaded the
+     * download call is skipped entirely (behind a firewall it could hang
+     * instead of failing), and a real download gives up after
+     * [DOWNLOAD_TIMEOUT_MS] so the caller can fall back to Bergamot.
+     */
+    private suspend fun ensurePacks(languages: List<String>, client: Translator) {
+        if (packsDownloaded(languages)) return
+        download(client)
+    }
+
+    /** Downloads [client]'s packs; a timeout is reported as a failure, not as a cancellation. */
+    private suspend fun download(client: Translator) {
+        try {
+            withTimeout(DOWNLOAD_TIMEOUT_MS) {
+                client.downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
+            }
+        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+            throw IllegalStateException("Couldn't download Google's translation pack (no connection?).", e)
+        }
+        savePacks()
+    }
+
+    /**
+     * Whether ML Kit's packs for every one of [languages] are on this phone
+     * (English is built in). Reads local state only; never touches the network.
+     */
+    suspend fun packsDownloaded(languages: List<String>): Boolean {
+        restorePacks()
+        val manager = RemoteModelManager.getInstance()
+        for (language in languages) {
+            val code = TranslateLanguage.fromLanguageTag(if (language == "yue") "zh" else language) ?: return false
+            if (code == TranslateLanguage.ENGLISH || code in knownPacks) continue
+            val model = TranslateRemoteModel.Builder(code).build()
+            val present = runCatching { withTimeout(LOCAL_CHECK_TIMEOUT_MS) { manager.isModelDownloaded(model).await() } }
+                .getOrDefault(false)
+            if (!present) return false
+            knownPacks += code
+        }
+        return true
+    }
+
+    /** Packs seen on the phone already, so each turn doesn't ask ML Kit again. */
+    private val knownPacks: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
+
+    /**
+     * Downloads ML Kit's pack for [language] now (the trip check's "get
+     * everything" button). Throws if it can't, within [DOWNLOAD_TIMEOUT_MS].
+     */
+    suspend fun downloadPack(language: String) {
+        if (packsDownloaded(listOf(language))) return
+        if (LanguageTags.isEnglish(language)) return
+        download(englishClient(language))
+    }
+
+    /**
+     * Translates [text] with Bergamot only (the trip check's self-test): proves
+     * the bundled offline engine works on this phone, whatever the setting.
+     */
+    suspend fun bergamotOnly(text: String, from: String, to: String): String = bergamotTranslate(from, to, text)
+
+    /** Translates [text] with ML Kit only, never downloading (the trip check's self-test). */
+    suspend fun mlKitOnly(text: String, from: String, to: String): String {
+        check(packsDownloaded(listOf(from, to))) { "Google's translation pack isn't on this phone." }
+        return pairClient(from, to).translate(text).await()
     }
 
     /** Downloads what translating between [a] and [b] needs (both directions), so the first turn isn't slow. */
@@ -155,10 +224,19 @@ class EnglishTranslator(private val context: Context) {
             if (isZhEnPair(a, b)) BergamotModels.ensureUnpacked(context)
             return
         }
-        restorePacks()
-        pairClient(a, b).downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
-        pairClient(b, a).downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
-        savePacks()
+        try {
+            ensurePacks(listOf(a, b), pairClient(a, b))
+            ensurePacks(listOf(b, a), pairClient(b, a))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // No Google (or no network): Chinese ↔ English still works offline through Bergamot.
+            if (isZhEnPair(a, b) && bergamotAvailable) {
+                BergamotModels.ensureUnpacked(context)
+                return
+            }
+            throw e
+        }
     }
 
     /**
@@ -173,9 +251,17 @@ class EnglishTranslator(private val context: Context) {
             if (isZhEnPair(code, "en")) BergamotModels.ensureUnpacked(context)
             return
         }
-        restorePacks()
-        englishClient(code).downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
-        savePacks()
+        try {
+            ensurePacks(listOf(code, "en"), englishClient(code))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (isZhEnPair(code, "en") && bergamotAvailable) {
+                BergamotModels.ensureUnpacked(context)
+                return
+            }
+            throw e
+        }
     }
 
     /** Translates [text] from [from] to [to]. Throws if it can't. */
@@ -191,10 +277,16 @@ class EnglishTranslator(private val context: Context) {
         return when (resolveEngine(from, to, translationEngine, bergamotAvailable)) {
             TranslationEngine.BERGAMOT -> bergamotTranslate(src, dst, text)
             TranslationEngine.MLKIT -> mlKitTranslate(from, to, text)
-            TranslationEngine.AUTO -> tryMlKitThenBergamot(
-                { mlKitTranslate(from, to, text) },
-                { bergamotTranslate(src, dst, text) },
-            )
+            // A turn never waits on a download: with Google's packs missing, Chinese ↔ English
+            // goes straight to the bundled Bergamot engine (the packs come with "Get everything").
+            TranslationEngine.AUTO -> if (bergamotAvailable && !packsDownloaded(listOf(from, to))) {
+                bergamotTranslate(src, dst, text)
+            } else {
+                tryMlKitThenBergamot(
+                    { mlKitTranslate(from, to, text) },
+                    { bergamotTranslate(src, dst, text) },
+                )
+            }
         }
     }
 
@@ -249,6 +341,11 @@ class EnglishTranslator(private val context: Context) {
         return TranslateLanguage.fromLanguageTag(code) != null
     }
 }
+
+/** Longest wait for an ML Kit pack download before giving up (a blocked network can hang). */
+private const val DOWNLOAD_TIMEOUT_MS = 90_000L
+/** Asking ML Kit what is on the phone is local; this only guards against a stuck call. */
+private const val LOCAL_CHECK_TIMEOUT_MS = 5_000L
 
 /**
  * Normalises Cantonese to written Chinese and reports whether the pair is

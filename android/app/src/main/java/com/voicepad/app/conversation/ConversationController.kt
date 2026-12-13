@@ -470,6 +470,25 @@ class ConversationController(
     /** Whether the fully-offline Bergamot engine can translate on this phone. */
     val bergamotAvailable get() = translator.bergamotAvailable
 
+    /** Which saved note each listening session writes to, for pins made from its turns. */
+    private val sessionNotes = mutableMapOf<Int, String>()
+
+    /**
+     * Pins [turn] as a phrase, or unpins it when its words are pinned already.
+     * Returns true when it is pinned now.
+     */
+    fun togglePin(turn: Turn): Boolean {
+        val sessionTurns = _state.value.turns.filter { it.session == turn.session }
+        val index = sessionTurns.indexOfFirst { it.id == turn.id }.takeIf { it >= 0 }
+        return host.pins.toggle(PhrasePins.fromTurn(turn, sessionNotes[turn.session], index))
+    }
+
+    /** Whether [turn]'s words are pinned. */
+    fun isPinned(turn: Turn): Boolean = host.pins.find(turn.text, turn.translation) != null
+
+    /** Says [text] in [language], e.g. a pinned phrase; saying the same [id] again stops it. */
+    fun say(id: String, text: String, language: String) = speech.say(id, text, language)
+
     /** Says [turn] in [language] (its original or its translation); tapping again stops it. */
     fun speak(turn: Turn, language: String) {
         val text = turn.textIn(language) ?: return
@@ -1138,6 +1157,7 @@ class ConversationController(
         val note = Note(audioFileName = fileName, status = TranscriptionStatus.RECORDING)
         store.add(note)
         val s = Session(++sessionCount, note.id, List(got) { Lane(it) })
+        sessionNotes[s.number] = note.id
         session = s
         muted.clear()
         mutedFrom = if (speech.state.value.playing) 0 else null
@@ -1501,7 +1521,7 @@ class ConversationController(
                         st.copy(turns = st.turns.map { if (it.id == merged.id) merged else it }, live = null, hold = null)
                     }
                     translate(merged.id)
-                    store.update(s.noteId) { it.copy(partialText = transcriptOf(s.number)) }
+                    savePartial(s)
                     return
                 }
             }
@@ -1541,7 +1561,7 @@ class ConversationController(
         liveTranslateJob?.cancel()
         if (hold) translationJobs.remove(turn.id)?.cancel() else translate(turn.id)
         // Keep the transcript on disk in case the app dies.
-        store.update(s.noteId) { it.copy(partialText = transcriptOf(s.number)) }
+        savePartial(s)
     }
 
     /** Most recent voice per language, for utterances too short to fingerprint. */
@@ -1772,6 +1792,18 @@ class ConversationController(
             _state.value.turns.filter { it.session == sessionNumber },
             { turn -> speakerLabel(turn, settings.mode, settings.myLanguage) },
         )
+
+    /**
+     * Keeps the transcript so far on disk in case the app dies, off the main
+     * thread. Only while the note is still recording: a save queued before the
+     * session ended must not bring back text the final save cleared.
+     */
+    private fun savePartial(s: Session) {
+        val text = transcriptOf(s.number)
+        store.updateInBackground(s.noteId) {
+            if (it.status == TranscriptionStatus.RECORDING) it.copy(partialText = text) else it
+        }
+    }
 
     /** Saves the session as a note: the speaker-labelled transcript with translations, plus its audio. */
     private fun save(s: Session) {

@@ -15,7 +15,9 @@ import java.io.File
  * transcription.
  */
 class NoteStore(baseDir: File) {
-    private val json = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }
+    // Not pretty-printed: the whole history is rewritten on every change, and the
+    // indentation roughly doubled what each write cost on a long history.
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val indexFile = File(baseDir, "notes.json")
     val recordingsDir: File = File(baseDir, "recordings").apply { mkdirs() }
 
@@ -31,6 +33,26 @@ class NoteStore(baseDir: File) {
     /** Applies [transform] to one note and saves. */
     fun update(id: String, transform: (Note) -> Note) = mutate { list ->
         list.map { if (it.id == id) transform(it) else it }
+    }
+
+    /**
+     * [update], run on the store's own background thread, for saves that come
+     * often while the screen is busy (conversation mode keeps its transcript on
+     * disk after every turn). Writing the whole history with an fsync on the
+     * main thread stalled the conversation screen on long histories. Updates
+     * queued here run in order; [transform] sees the note as it is then.
+     */
+    fun updateInBackground(id: String, transform: (Note) -> Note) {
+        writer.execute { runCatching { update(id, transform) } }
+    }
+
+    /** Waits for every [updateInBackground] queued so far (tests, and before shutdown). */
+    fun flush() {
+        writer.submit {}.get()
+    }
+
+    private val writer = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "NoteStore-writer").apply { isDaemon = true }
     }
 
     /**
