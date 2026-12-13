@@ -20,6 +20,7 @@ object CrashGuard {
         LOCAL_VOICE("speaking with an on-device voice", "Use the phone's voice", "Keep on-device voices"),
         LOCAL_LLM("rewriting text with the on-device model", "Turn the LLM off", "Keep it on"),
         HEAVY_ASR("using the large Whisper turbo speech model", "Use the smaller SenseVoice model", "Keep the large model"),
+        NPU_ASR("recognising speech on the NPU", "Use the CPU models", "Keep using the NPU"),
     }
 
     private const val KEY = "running"

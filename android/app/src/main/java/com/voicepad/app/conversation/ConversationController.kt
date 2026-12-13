@@ -1061,7 +1061,9 @@ class ConversationController(
             CrashGuard.Risky.LOCAL_VOICE -> speech.setUseLocalVoices(false)
             CrashGuard.Risky.LOCAL_LLM -> Unit // no on-device LLM in this build
             CrashGuard.Risky.HEAVY_ASR -> setCapabilityTier(CapabilityTier.LITE)
+            CrashGuard.Risky.NPU_ASR -> host.npuCrashResolved(keep = false)
         }
+        if (risky == CrashGuard.Risky.NPU_ASR && !turnOff) host.npuCrashResolved(keep = true)
         if (!_state.value.visible) return
         if (risky == CrashGuard.Risky.VOICE_ID && settings.identifyVoices) ensureVoiceModel()
         startListening()
@@ -1640,7 +1642,7 @@ class ConversationController(
         // The detector confirms speech ~0.25 s after it starts; back up a second.
         val from = maxOf(lane.quietAt - SR, lane.finishedUpTo, now - MAX_LIVE, 0)
         if (now - from < SR / 2) return
-        val result = host.transcribeForConversation(recorder.channelSamples(lane.channel, from, now))
+        val result = host.transcribeForConversation(recorder.channelSamples(lane.channel, from, now), live = true)
         val text = result.text.trim()
         if (session !== s || !_state.value.listening) return
         if (text.isEmpty()) return
