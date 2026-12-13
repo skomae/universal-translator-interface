@@ -276,7 +276,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
                     SubtitlePane(
                         state,
                         Modifier.weight(1f).fillMaxWidth(),
-                        onLongPress = { if (settings.mode == ConversationMode.UNIVERSAL) hearing = it },
+                        onLongPress = { hearing = it },
                     )
                     HoldBar(state.hold, Modifier.fillMaxWidth())
                     controls()
@@ -286,7 +286,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
                         state,
                         settings.textSize,
                         Modifier.weight(1f).fillMaxWidth(),
-                        onLongPress = { if (settings.mode == ConversationMode.UNIVERSAL) hearing = it },
+                        onLongPress = { hearing = it },
                     )
                     HoldBar(state.hold, Modifier.fillMaxWidth())
                     controls()
@@ -294,7 +294,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
             }
         }
         // Full-screen over the conversation, so the strip's History button always lands here.
-        if (showHistory) HistoryScreen(host.store, onClose = { showHistory = false })
+        if (showHistory) HistoryScreen(host.store, host.pins, onClose = { showHistory = false }, onSay = conversation::say)
     }
     }
 
@@ -329,6 +329,13 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
     hearing?.let { turn ->
         HearingSheet(
             turn = turn,
+            universal = settings.mode == ConversationMode.UNIVERSAL,
+            phrasePinned = conversation.isPinned(turn),
+            onTogglePhrase = {
+                val now = conversation.togglePin(turn)
+                Toast.makeText(context, if (now) R.string.toast_pinned else R.string.toast_unpinned, Toast.LENGTH_SHORT).show()
+                hearing = null
+            },
             onPickLanguage = { relabeling = turn; hearing = null },
             onPin = { conversation.pinLanguage(turn.language); hearing = null },
             onDismiss = { hearing = null },
@@ -1350,6 +1357,9 @@ private fun StatusText(text: String, error: Boolean = false, action: String? = n
 @Composable
 private fun HearingSheet(
     turn: Turn,
+    universal: Boolean,
+    phrasePinned: Boolean,
+    onTogglePhrase: () -> Unit,
     onPickLanguage: () -> Unit,
     onPin: () -> Unit,
     onDismiss: () -> Unit,
@@ -1375,11 +1385,17 @@ private fun HearingSheet(
             }
             Spacer(Modifier.height(18.dp))
             HearingAction(
+                title = stringResource(if (phrasePinned) R.string.hearing_unpin_phrase else R.string.hearing_pin_phrase),
+                detail = stringResource(if (phrasePinned) R.string.hearing_unpin_phrase_detail else R.string.hearing_pin_phrase_detail),
+                onClick = onTogglePhrase,
+            )
+            // Telling it what language it really was only applies where any language can be heard.
+            if (universal) HearingAction(
                 title = stringResource(R.string.hearing_other_language),
                 detail = stringResource(R.string.hearing_other_language_detail),
                 onClick = onPickLanguage,
             )
-            if (turn.language != "en") {
+            if (universal && turn.language != "en") {
                 HearingAction(
                     title = stringResource(R.string.hearing_pin_pair, LanguageNames.english(turn.language)),
                     detail = stringResource(R.string.hearing_pin_pair_detail),

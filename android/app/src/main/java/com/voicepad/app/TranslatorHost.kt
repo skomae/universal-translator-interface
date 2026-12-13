@@ -9,6 +9,7 @@ import com.voicepad.app.audio.WavFile
 import com.voicepad.app.data.Note
 import com.voicepad.app.data.NoteRetention
 import com.voicepad.app.data.NoteStore
+import com.voicepad.app.data.PinStore
 import com.voicepad.app.data.RevisionSource
 import com.voicepad.app.data.TranscriptionStatus
 import com.voicepad.app.data.TranscriptGuard
@@ -49,6 +50,8 @@ import kotlin.coroutines.cancellation.CancellationException
 class TranslatorHost(
     private val context: Context,
     val store: NoteStore,
+    /** Pinned phrases, beside the notes (see docs/pins.md). */
+    val pins: PinStore = PinStore(context.filesDir),
 ) {
     sealed interface EngineStatus {
         data object Idle : EngineStatus
