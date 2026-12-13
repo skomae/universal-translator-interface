@@ -247,6 +247,12 @@ class ConversationController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val recorder = AudioRecorder()
     private val translator by lazy { EnglishTranslator(context) }
+
+    /** The translator, for the trip check's self-tests. */
+    internal val translatorForChecks: EnglishTranslator get() = translator
+
+    /** Checks, downloads and tests everything the phone needs to work with no network. */
+    val tripCheck by lazy { com.voicepad.app.trip.TripCheck(context, host, this) }
     private val store: NoteStore get() = host.store
 
     private val _state = MutableStateFlow(
