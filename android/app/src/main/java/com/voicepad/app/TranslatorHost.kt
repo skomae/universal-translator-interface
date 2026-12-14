@@ -22,6 +22,7 @@ import com.voicepad.app.transcription.InstallSource
 import com.voicepad.app.transcription.ModelManager
 import com.voicepad.app.transcription.NpuGate
 import com.voicepad.app.transcription.NpuModelFiles
+import com.voicepad.app.transcription.NpuSettings
 import com.voicepad.app.transcription.Qwen3NpuEngine
 import com.voicepad.app.transcription.SherpaEngine
 import com.voicepad.app.transcription.SpeechEngine
@@ -96,8 +97,10 @@ class TranslatorHost(
         /** False until first-run setup is finished: onboarding stands in for the conversation. */
         val onboarded: Boolean = false,
         val npu: NpuStatus = NpuStatus.Unsupported,
+        /** The one cached gate answer; null until the probe has run. */
+        val npuGate: NpuGate.Probe? = null,
         /** The user wants finished turns transcribed on the NPU where the phone supports it. */
-        val npuEnabled: Boolean = true,
+        val npuEnabled: Boolean = NpuSettings.DEFAULT_ENABLED,
         /** How long the last few finished turns took to transcribe, for the trip check (ms, newest last). */
         val recentTurnMs: List<Long> = emptyList(),
         val lastTurnEngine: String? = null,
@@ -133,7 +136,7 @@ class TranslatorHost(
             inputDevices = inputs.devices.value,
             selectedInputKey = prefs.getString("inputDevice", null),
             onboarded = prefs.getBoolean("onboarded", false),
-            npuEnabled = prefs.getBoolean("npu", true),
+            npuEnabled = prefs.getBoolean(NpuSettings.PREF_KEY, NpuSettings.DEFAULT_ENABLED),
         )
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -158,6 +161,11 @@ class TranslatorHost(
 
     init {
         scope.launch { inputs.devices.collect { list -> _state.update { it.copy(inputDevices = list) } } }
+        // So the NPU setting can show the switch or its reason before the model loads.
+        scope.launch {
+            val probe = withContext(Dispatchers.Default) { NpuGate.probe(context) }
+            _state.update { it.copy(npuGate = probe) }
+        }
         // So the model pickers can say what's already on the phone before anything loads.
         refreshInstalled()
         // Finish whatever an unexpected exit left mid-session.
@@ -361,6 +369,7 @@ class TranslatorHost(
 
     private fun recordTurn(startedAt: Long, engineName: String) {
         val ms = android.os.SystemClock.elapsedRealtime() - startedAt
+        DebugLog.i(TAG, "turn via $engineName in $ms ms")
         _state.update { it.copy(recentTurnMs = (it.recentTurnMs + ms).takeLast(10), lastTurnEngine = engineName) }
     }
 
@@ -430,7 +439,7 @@ class TranslatorHost(
 
     /** Turns NPU transcription on or off (on loads it; off frees its ~2 GB). */
     fun setNpuEnabled(enabled: Boolean) {
-        prefs.edit { putBoolean("npu", enabled) }
+        prefs.edit { putBoolean(NpuSettings.PREF_KEY, enabled) }
         _state.update { it.copy(npuEnabled = enabled) }
         if (enabled) loadNpu() else releaseNpu(NpuStatus.Off)
     }
@@ -458,9 +467,10 @@ class TranslatorHost(
     fun loadNpu() {
         if (npuEngine != null || npuJob?.isActive == true) return
         npuJob = scope.launch {
+            val probe = withContext(Dispatchers.Default) { NpuGate.probe(context) }
             val status = withContext(Dispatchers.Default) {
                 when {
-                    !NpuGate.isSupported(context) -> NpuStatus.Unsupported
+                    !probe.supported -> NpuStatus.Unsupported
                     !_state.value.npuEnabled -> NpuStatus.Off
                     CrashGuard.Risky.NPU_ASR in CrashGuard.crashedDuring -> NpuStatus.HeldBack
                     !npuFiles.isInstalled() -> NpuStatus.NotDownloaded
@@ -468,10 +478,10 @@ class TranslatorHost(
                 }
             }
             if (status != null) {
-                _state.update { it.copy(npu = status) }
+                _state.update { it.copy(npu = status, npuGate = probe) }
                 return@launch
             }
-            _state.update { it.copy(npu = NpuStatus.Loading) }
+            _state.update { it.copy(npu = NpuStatus.Loading, npuGate = probe) }
             try {
                 val loaded = withContext(Dispatchers.Default) { Qwen3NpuEngine.create(context, npuFiles.directory) }
                 npuMutex.withLock { npuEngine = loaded }

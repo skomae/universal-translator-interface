@@ -141,6 +141,7 @@ import com.voicepad.app.transcription.DeviceRomanizer
 import com.voicepad.app.transcription.InstallSource
 import com.voicepad.app.transcription.ModelArchivePaths
 import com.voicepad.app.transcription.ModelFolder
+import com.voicepad.app.transcription.NpuSettings
 import com.voicepad.app.transcription.TranslationEngine
 import com.voicepad.app.transcription.CapabilityTier
 import com.voicepad.app.transcription.EngineChoice
@@ -425,6 +426,44 @@ private fun npuStatusText(status: TranslatorHost.NpuStatus): String = when (stat
     TranslatorHost.NpuStatus.Ready -> stringResource(R.string.npu_ready)
     TranslatorHost.NpuStatus.HeldBack -> stringResource(R.string.npu_held_back)
     is TranslatorHost.NpuStatus.Failed -> status.message
+}
+
+/**
+ * The opt-in NPU final pass. A live switch only where the gate passed; on any
+ * other phone the same trip-check reason replaces the dead switch.
+ */
+@Composable
+private fun NpuSection(hostState: TranslatorHost.UiState, onSetNpu: (Boolean) -> Unit) {
+    val probe = hostState.npuGate ?: return
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    when (probe.gate) {
+        NpuSettings.Gate.Supported -> {
+            ToggleRow(
+                title = stringResource(R.string.settings_npu),
+                subtitle = npuStatusText(hostState.npu),
+                checked = hostState.npuEnabled,
+                onChange = onSetNpu,
+            )
+            Text(
+                stringResource(R.string.settings_npu_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = muted,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+        }
+        NpuSettings.Gate.ChipUnsupported, NpuSettings.Gate.ProbeFailed -> {
+            val reason = when (probe.gate) {
+                NpuSettings.Gate.ChipUnsupported ->
+                    stringResource(R.string.trip_npu_chip_unsupported, probe.chip ?: "unknown")
+                else ->
+                    stringResource(R.string.trip_npu_probe_failed, probe.chip ?: "unknown", probe.arch)
+            }
+            Column(Modifier.padding(vertical = 6.dp)) {
+                Text(stringResource(R.string.settings_npu))
+                Text(reason, style = MaterialTheme.typography.bodySmall, color = muted)
+            }
+        }
+    }
 }
 
 /** Models that hear languages from all over, not only one pair. */
@@ -1711,14 +1750,7 @@ private fun ConversationSettingsSheet(
             // region Speech & voice
             SectionTitle(stringResource(R.string.settings_section_speech))
             SpeechModelSection(settings, hostState, onChangeModel, onUseEngine)
-            if (hostState.npu != TranslatorHost.NpuStatus.Unsupported) {
-                ToggleRow(
-                    title = stringResource(R.string.settings_npu),
-                    subtitle = npuStatusText(hostState.npu),
-                    checked = hostState.npuEnabled,
-                    onChange = onSetNpu,
-                )
-            }
+            NpuSection(hostState, onSetNpu)
             LiteModeSection(conversation, settings)
             ToggleRow(
                 title = stringResource(R.string.settings_identify_voices),

@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.voicepad.app.DebugLog
+import com.voicepad.app.R
 import com.voicepad.app.TranslatorHost
 import com.voicepad.app.conversation.ConversationController
 import com.voicepad.app.conversation.SpeakerEmbedder
@@ -127,7 +128,14 @@ class TripCheck(
             Item.SPEECH_CHINESE to present(host.isInstalled(EngineChoice.SENSE_VOICE), "${EngineChoice.SENSE_VOICE.sizeMb} MB"),
             Item.SPEECH_ENGLISH to present(host.isInstalled(EngineChoice.PARAKEET_V3), "${EngineChoice.PARAKEET_V3.sizeMb} MB"),
             Item.SPEECH_NPU to when {
-                !npuSupported -> Status.NotNeeded("This chip (${com.voicepad.app.transcription.NpuGate.chip ?: "unknown"}) has no supported NPU; the CPU models are used.")
+                !npuSupported -> {
+                    val probe = com.voicepad.app.transcription.NpuGate.probe(context)
+                    if (!probe.chipAllowed) {
+                        Status.NotNeeded(context.getString(R.string.trip_npu_chip_unsupported, probe.chip ?: "unknown"))
+                    } else {
+                        Status.Failed(context.getString(R.string.trip_npu_probe_failed, probe.chip ?: "unknown", probe.arch))
+                    }
+                }
                 !host.state.value.npuEnabled -> Status.NotNeeded("Turned off in settings.")
                 else -> present(host.npuModelInstalled, "${host.npuModelBytes / 1_000_000} MB")
             },
