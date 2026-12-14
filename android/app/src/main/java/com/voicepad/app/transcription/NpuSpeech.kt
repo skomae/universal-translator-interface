@@ -10,6 +10,33 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/** Settings and pure gate logic for the optional NPU final pass. */
+object NpuSettings {
+    const val PREF_KEY = "npu"
+
+    /**
+     * Off by default: the final pass is opt-in, because turning it on means a
+     * ~1 GB download and a ~2 GB model kept in memory.
+     */
+    const val DEFAULT_ENABLED = false
+
+    enum class Gate {
+        Supported,
+        ChipUnsupported,
+        ProbeFailed;
+
+        /** Only a supported phone gets a live switch; the rest get the reason. */
+        val actionable: Boolean get() = this == Supported
+    }
+
+    /** Which gate outcome a probe's two answers mean. */
+    fun gate(chipAllowed: Boolean, supported: Boolean): Gate = when {
+        !chipAllowed -> Gate.ChipUnsupported
+        supported -> Gate.Supported
+        else -> Gate.ProbeFailed
+    }
+}
+
 /**
  * Whether this phone's Hexagon NPU may run speech recognition. voicepad-core's
  * [Npu] holds the rules: only chips it was tested on (the Find N6's
@@ -21,6 +48,7 @@ object NpuGate {
     data class Probe(val chip: String?, val arch: Int) {
         val chipAllowed: Boolean = Npu.allowsChip(chip)
         val supported: Boolean = Npu.allows(chip, arch)
+        val gate: NpuSettings.Gate = NpuSettings.gate(chipAllowed, supported)
     }
 
     @Volatile private var probe: Probe? = null
