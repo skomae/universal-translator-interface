@@ -17,26 +17,35 @@ import java.io.File
  * instead of returning an error when anything is wrong.
  */
 object NpuGate {
-    @Volatile private var supported: Boolean? = null
+    /** What the one probe found: the chip, and its NPU generation (-1 if unknown). */
+    data class Probe(val chip: String?, val arch: Int) {
+        val chipAllowed: Boolean = Npu.allowsChip(chip)
+        val supported: Boolean = Npu.allows(chip, arch)
+    }
 
-    fun isSupported(context: Context): Boolean = supported ?: check(context).also { supported = it }
+    @Volatile private var probe: Probe? = null
+
+    fun isSupported(context: Context): Boolean = probe(context).supported
+
+    /** The chip and NPU generation, so a failed gate can say which one failed. */
+    fun probe(context: Context): Probe = probe ?: check(context).also { probe = it }
 
     /** The chip, for the trip check ("SM8850"), or null before Android 12. */
     val chip: String? get() = runCatching { Npu.chip }.getOrNull()
 
-    private fun check(context: Context): Boolean {
+    private fun check(context: Context): Probe {
         val chip = chip
         // Checked first, so no other phone even loads the NPU library.
-        if (!Npu.allowsChip(chip)) return false
+        if (!Npu.allowsChip(chip)) return Probe(chip, -1)
         // Shouldn't be able to crash, but it runs at every start: if it ever did,
         // the app would otherwise never open again.
         val arch = runCatching { CrashGuard.during(CrashGuard.Risky.NPU_ASR) { Npu.arch(context) } }.getOrElse { e ->
             DebugLog.w("NpuGate", "couldn't ask about the NPU", e)
             -1
         }
-        return Npu.allows(chip, arch).also {
-            DebugLog.i("NpuGate", "chip $chip, NPU v$arch: ${if (it) "supported" else "not supported"}")
-        }
+        val found = Probe(chip, arch)
+        DebugLog.i("NpuGate", "chip $chip, NPU v$arch: ${if (found.supported) "supported" else "not supported"}")
+        return found
     }
 }
 

@@ -127,8 +127,8 @@ val downloadSherpaOnnx by tasks.registering {
 // voicepad-core's Android engine (skomae/voicepad-core, android/engine): Qwen3-ASR
 // on the Snapdragon NPU, plus llama.cpp. Pinned by version and SHA-256, the same
 // way VoicePad takes it; change both together.
-val engineVersion = "0.1.0"
-val engineSha256 = "fca1ce0818c48bbbf7e07ac83820ab374300ca31e232a58b9d4d0b811aaba5ad"
+val engineVersion = "0.2.1"
+val engineSha256 = "893b3fc1135fcfcd0859339b2b22431e54a989bb194353ada4cb7417c7451681"
 val engineAar = layout.projectDirectory.file("libs/voicepad-engine-$engineVersion.aar")
 
 val downloadEngine by tasks.registering {

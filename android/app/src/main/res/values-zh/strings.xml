@@ -364,6 +364,8 @@
     <string name="trip_status_testing">正在测试…</string>
     <string name="trip_speed">最近几句平均用时 %1$d 毫秒（%2$s）。</string>
     <string name="trip_tips">提示：在设置中选择“模型文件夹”，重装后无需联网即可恢复全部模型。中国大陆无法访问 Hugging Face、GitHub 和谷歌，请出发前下载。</string>
+    <string name="trip_npu_chip_unsupported">此芯片（%1$s）没有受支持的 NPU；将使用 CPU 模型。</string>
+    <string name="trip_npu_probe_failed">无法在此 %1$s 上探测 NPU（架构探测 %2$d）；将使用 CPU 模型。</string>
     <string name="settings_npu">使用 NPU 快速识别</string>
     <string name="npu_off">已关闭：全部由 CPU 模型识别。</string>
     <string name="npu_not_downloaded">需要模型（约 1 GB）：在出行检查中下载。</string>

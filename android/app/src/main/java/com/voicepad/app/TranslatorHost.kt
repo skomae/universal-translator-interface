@@ -361,6 +361,7 @@ class TranslatorHost(
 
     private fun recordTurn(startedAt: Long, engineName: String) {
         val ms = android.os.SystemClock.elapsedRealtime() - startedAt
+        DebugLog.i(TAG, "turn via $engineName in $ms ms")
         _state.update { it.copy(recentTurnMs = (it.recentTurnMs + ms).takeLast(10), lastTurnEngine = engineName) }
     }
 

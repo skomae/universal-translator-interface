@@ -363,6 +363,8 @@
     <string name="trip_status_testing">Testing…</string>
     <string name="trip_speed">Recent turns took %1$d ms on average (%2$s).</string>
     <string name="trip_tips">Tips: set a Model folder (Settings) so a reinstall restores everything without the network. Hugging Face, GitHub and Google are blocked in mainland China, so download before you go.</string>
+    <string name="trip_npu_chip_unsupported">This chip (%1$s) has no supported NPU; the CPU models are used.</string>
+    <string name="trip_npu_probe_failed">Could not probe the NPU on this %1$s (arch probe %2$d); the CPU models are used.</string>
     <string name="settings_npu">Fast recognition on the NPU</string>
     <string name="npu_off">Off: the CPU models transcribe everything.</string>
     <string name="npu_not_downloaded">Needs its model (~1 GB): get it in the trip check.</string>
