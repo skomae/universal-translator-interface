@@ -10,6 +10,8 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import android.content.Intent
+import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -48,6 +50,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
@@ -60,6 +63,7 @@ import android.widget.Toast
 import androidx.compose.ui.res.stringResource
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.runtime.CompositionLocalProvider
@@ -1823,9 +1827,56 @@ private fun ConversationSettingsSheet(
                 stringResource(R.string.settings_version, BuildConfig.VERSION_NAME),
                 style = MaterialTheme.typography.bodySmall, color = muted,
             )
+            LinkRow(
+                icon = Icons.Default.Public,
+                title = stringResource(R.string.settings_github_title),
+                url = GITHUB_REPO_URL,
+            )
+            LinkRow(
+                icon = Icons.Default.Favorite,
+                title = stringResource(R.string.settings_kofi_title),
+                url = KOFI_URL,
+            )
             Spacer(Modifier.height(32.dp))
             // endregion
         }
+    }
+}
+
+private const val GITHUB_REPO_URL = "https://github.com/skomae/universal-translator-interface"
+private const val KOFI_URL = "https://ko-fi.com/stephenk25155"
+
+/** An About row that opens [url] in a browser. */
+@Composable
+private fun LinkRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    url: String,
+) {
+    val context = LocalContext.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            .padding(vertical = 10.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title)
+            Text(
+                url.removePrefix("https://"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 

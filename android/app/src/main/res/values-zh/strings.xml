@@ -263,6 +263,8 @@
     <string name="settings_retention_hint_on">超过此时间的录音会自动删除，文字永久保留。置顶和星标的对话保留录音。</string>
     <string name="settings_clear_screen_hint">只清空当前屏幕上的内容；历史记录中保存的仍会保留。</string>
     <string name="settings_version">版本 %1$s</string>
+    <string name="settings_github_title">GitHub 项目主页</string>
+    <string name="settings_kofi_title">Ko-fi 支持一下</string>
 
     <!-- Model folder -->
     <string name="model_folder_not_set">未设置</string>

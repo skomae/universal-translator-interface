@@ -28,4 +28,6 @@ the sounds.
 - **Install**: open the APK on the phone, allow installs from that source (unknown sources) if asked, tap Install. It appears as "Universal zh-en" — a separate app (`com.universaltranslator.app.zhen`) that installs beside the full Universal Translator app; both coexist and nothing is replaced or uninstalled.
 - **China mirror** (if GitHub is slow or unreachable): <https://universal.fr1.x0t.cc/latest-zh-en.apk> — always the newest zh-en build; mirror site <https://universal.fr1.x0t.cc/>.
 
+如果这个项目帮到了你,欢迎在 Ko-fi 请作者喝一杯咖啡 / If this app helps you, support the author on Ko-fi: <https://ko-fi.com/stephenk25155>
+
 - [`MANIFESTO.md`](MANIFESTO.md) — the upstream product's commitments.
