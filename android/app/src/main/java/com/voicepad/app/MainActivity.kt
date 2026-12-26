@@ -259,8 +259,8 @@ class MainActivity : ComponentActivity() {
      * Start translating: remember the pair and the model, then go straight into
      * the conversation, listening. The model loads (or downloads) behind it.
      */
-    private fun startTranslating(theirLanguage: String, engine: EngineChoice, mode: ConversationMode) {
-        val begin = { beginConversation(theirLanguage, engine, mode) }
+    private fun startTranslating(theirLanguage: String, engine: EngineChoice, mode: ConversationMode, layout: ConversationLayout) {
+        val begin = { beginConversation(theirLanguage, engine, mode, layout) }
         if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
             begin()
         } else {
@@ -272,12 +272,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun beginConversation(theirLanguage: String, engine: EngineChoice, mode: ConversationMode) {
+    private fun beginConversation(theirLanguage: String, engine: EngineChoice, mode: ConversationMode, layout: ConversationLayout) {
         host.completeOnboarding(MY_LANGUAGE, theirLanguage, engine, mode)
         // The controller reads the pair from prefs; this puts its live settings in step.
         conversation.setLanguages(MY_LANGUAGE, theirLanguage)
         // Persists the mode and clears anything shown under the old rule.
         conversation.setMode(mode)
+        // The layout picked during onboarding; settings can change it any time.
+        conversation.setLayout(layout)
         forcedSetup = false
         conversation.open()
     }

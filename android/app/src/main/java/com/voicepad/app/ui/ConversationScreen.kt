@@ -2199,7 +2199,7 @@ private fun LayoutSection(
 }
 
 @StringRes
-private fun layoutLabel(layout: ConversationLayout): Int = when (layout) {
+internal fun layoutLabel(layout: ConversationLayout): Int = when (layout) {
     ConversationLayout.SUBTITLE -> R.string.layout_subtitle
     ConversationLayout.FACE_TO_FACE -> R.string.layout_face_to_face
     ConversationLayout.FACE_TO_FACE_SIDEWAYS -> R.string.layout_face_to_face_sideways
@@ -2208,7 +2208,7 @@ private fun layoutLabel(layout: ConversationLayout): Int = when (layout) {
 }
 
 @StringRes
-private fun layoutHint(layout: ConversationLayout): Int = when (layout) {
+internal fun layoutHint(layout: ConversationLayout): Int = when (layout) {
     ConversationLayout.SUBTITLE -> R.string.layout_subtitle_hint
     ConversationLayout.FACE_TO_FACE -> R.string.layout_face_to_face_hint
     ConversationLayout.FACE_TO_FACE_SIDEWAYS -> R.string.layout_face_to_face_sideways_hint

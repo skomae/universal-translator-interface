@@ -292,6 +292,8 @@
     <!-- First run -->
     <string name="onboarding_question">How will you translate?</string>
     <string name="onboarding_question_hint">Pick one. You can change it later in settings.</string>
+    <string name="onboarding_layout_question">How will you show the conversation?</string>
+    <string name="onboarding_layout_hint">Pick how it is shown. You can change it any time in Settings.</string>
     <string name="onboarding_start">Start translating</string>
     <string name="onboarding_note">Speech recognition and translation stay on this phone. The model downloads once; after that it works in airplane mode.</string>
     <string name="onboarding_paired_subtitle">Two-way. You speak English, they speak Chinese; each of you reads the other.</string>

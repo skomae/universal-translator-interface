@@ -293,6 +293,8 @@
     <!-- First run -->
     <string name="onboarding_question">你要怎么翻译？</string>
     <string name="onboarding_question_hint">选一个。之后可以在设置中更改。</string>
+    <string name="onboarding_layout_question">你想怎么显示对话？</string>
+    <string name="onboarding_layout_hint">选一个显示方式，之后随时可以在设置中更改。</string>
     <string name="onboarding_start">开始翻译</string>
     <string name="onboarding_note">语音识别和翻译都在本机完成。模型只需下载一次，之后飞行模式下也能用。</string>
     <string name="onboarding_paired_subtitle">双向。你说英语，对方说中文；各自读到对方的语言。</string>

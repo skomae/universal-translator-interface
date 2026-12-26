@@ -1,7 +1,9 @@
 package com.voicepad.app.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.annotation.StringRes
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -33,21 +36,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.voicepad.app.R
+import com.voicepad.app.conversation.ConversationLayout
 import com.voicepad.app.conversation.ConversationMode
 import com.voicepad.app.transcription.EngineChoice
 
 /**
- * First run: one question. Two-way Chinese and English, or everything into
- * English. The pair and the model follow from that; nothing downloads and
- * nothing listens until Start is tapped.
+ * First run: two questions. How you translate — two-way Chinese and English,
+ * or everything into English — and how the conversation is laid out: across
+ * the phone for a face-to-face talk, or the transcript for following along
+ * yourself. Both stay changeable in settings; nothing downloads and nothing
+ * listens until Start is tapped.
  */
 @Composable
 fun OnboardingScreen(
     installedEngines: Set<EngineChoice>,
-    onStart: (theirLanguage: String, engine: EngineChoice, mode: ConversationMode) -> Unit,
+    onStart: (theirLanguage: String, engine: EngineChoice, mode: ConversationMode, layout: ConversationLayout) -> Unit,
 ) {
     var choiceName by rememberSaveable { mutableStateOf(SetupChoice.UNIVERSAL.name) }
     val choice = runCatching { SetupChoice.valueOf(choiceName) }.getOrDefault(SetupChoice.UNIVERSAL)
+    var layoutName by rememberSaveable { mutableStateOf(ConversationLayout.TRANSCRIPT.name) }
+    val layoutChoice = runCatching { ConversationLayout.valueOf(layoutName) }.getOrDefault(ConversationLayout.TRANSCRIPT)
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -91,9 +99,34 @@ fun OnboardingScreen(
                 )
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(16.dp))
+            Text(stringResource(R.string.onboarding_layout_question), style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                stringResource(R.string.onboarding_layout_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = muted,
+            )
+            Spacer(Modifier.height(10.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ConversationLayout.entries.forEach { layout ->
+                    FilterChip(
+                        selected = layout == layoutChoice,
+                        onClick = { layoutName = layout.name },
+                        label = { Text(stringResource(layoutLabel(layout))) },
+                    )
+                }
+            }
+            Text(
+                stringResource(layoutHint(layoutChoice)),
+                style = MaterialTheme.typography.bodySmall,
+                color = muted,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+
+            Spacer(Modifier.height(14.dp))
             Button(
-                onClick = { onStart(choice.theirLanguage, choice.engine, choice.mode) },
+                onClick = { onStart(choice.theirLanguage, choice.engine, choice.mode, layoutChoice) },
                 modifier = Modifier.fillMaxWidth().height(52.dp),
             ) {
                 Text(stringResource(R.string.onboarding_start), style = MaterialTheme.typography.titleMedium)
