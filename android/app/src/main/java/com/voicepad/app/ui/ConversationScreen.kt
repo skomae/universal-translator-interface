@@ -2045,6 +2045,11 @@ private fun EngineSection(conversation: ConversationController, settings: Conver
         stringResource(translationEngineHint(settings.translationEngine, conversation.bergamotAvailable)),
         style = MaterialTheme.typography.bodySmall, color = muted,
     )
+    Text(
+        stringResource(R.string.engine_accuracy_note),
+        style = MaterialTheme.typography.bodySmall, color = muted,
+        modifier = Modifier.padding(top = 4.dp),
+    )
 }
 
 /** Which microphone, and how many channels it records. */

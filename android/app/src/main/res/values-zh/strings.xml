@@ -145,6 +145,7 @@
     <string name="engine_hint_mlkit">仅用 Google ML Kit：每种语言对首次使用时下载一个小语言包。</string>
     <string name="engine_hint_bergamot_available">中英互译可完全离线使用 Bergamot；其他语言仍用 Google ML Kit。</string>
     <string name="engine_hint_bergamot_unavailable">本机未内置离线中英模型，中文仍使用 Google ML Kit。</string>
+    <string name="engine_accuracy_note">Google ML Kit 明显比内置 Bergamot 引擎翻译得更准确。有网络连接时，应用会自动下载 ML Kit 的语言包；没有网络时，Bergamot 作为离线兜底。</string>
 
     <string name="settings_microphone">麦克风</string>
     <string name="settings_microphone_automatic">自动选择</string>

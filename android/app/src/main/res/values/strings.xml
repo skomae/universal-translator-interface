@@ -144,6 +144,7 @@
     <string name="engine_hint_mlkit">Google ML Kit only: each language pair downloads a small pack the first time it\'s used.</string>
     <string name="engine_hint_bergamot_available">Chinese ↔ English translates fully offline with Bergamot; other languages still use Google ML Kit.</string>
     <string name="engine_hint_bergamot_unavailable">Offline Chinese ↔ English isn\'t bundled on this phone, so Chinese still uses Google ML Kit.</string>
+    <string name="engine_accuracy_note">Google ML Kit translates substantially more accurately than the built-in Bergamot engine. With a network connection the app downloads its language packs automatically; without one, Bergamot is the offline fallback.</string>
 
     <string name="settings_microphone">Microphone</string>
     <string name="settings_microphone_automatic">Automatic</string>
