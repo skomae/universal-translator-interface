@@ -244,7 +244,7 @@
     <string name="settings_widget_pinyin_hint">Show readings next to the Chinese characters, e.g. 汉hàn</string>
     <string name="settings_widget_large">Large widget</string>
     <string name="settings_widget_large_hint">A wider capsule with bigger text that shows more of what is being said at once</string>
-    <string name="widget_tap_to_translate">Tap to translate</string>
+    <string name="widget_tap_to_translate">Translate</string>
     <string name="widget_no_audio">No audio</string>
     <string name="widget_mic_busy">Mic in use</string>
     <string name="cd_drag_to_move">Drag to move</string>
