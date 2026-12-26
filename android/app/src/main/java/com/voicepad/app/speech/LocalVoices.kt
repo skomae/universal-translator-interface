@@ -22,9 +22,12 @@ import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Speech voices that run on the phone through sherpa-onnx. Each downloads
- * once. Both were checked by synthesising sentences and transcribing the
- * result back with SenseVoice, which recovered the text exactly.
+ * Speech voices that run on the phone through sherpa-onnx. MeloTTS ships in
+ * the full APK and reads Mandarin, Cantonese and English; Kitten is a tiny
+ * dedicated English voice, offered as an optional download (proprietary, so
+ * never bundled). Both were checked by synthesising sentences and
+ * transcribing the result back with SenseVoice, which recovered the text
+ * exactly.
  */
 enum class LocalVoice(
     /** Release asset under k2-fsa/sherpa-onnx `tts-models`. */
@@ -36,19 +39,28 @@ enum class LocalVoice(
     /** The archive's exact size, and its SHA-256 where GitHub states one. */
     val bytes: Long,
     val sha256: String? = null,
+    /** Shipped inside the full/zh-en APK's assets; false = download-only. */
+    val bundled: Boolean = true,
 ) {
-    /** KittenTTS nano v0.8 (int8): tiny and fast; needs its pronunciation dictionary. */
+    /**
+     * KittenTTS nano v0.8 (int8): tiny, fast and English-only; needs its
+     * pronunciation dictionary. Proprietary, so it is not bundled — an
+     * optional download from Settings (or a folder drop), and the nicer
+     * English voice once it is on the phone.
+     */
     KITTEN_EN(
         "kitten-nano-en-v0_8-int8", "Kitten (English)", "37 MB", setOf("en"),
         bytes = 31_220_690, sha256 = "6fa5be852612ce761094ba74ee6123b4fc4acfefa79bf64dc63acae4a83af2fd",
+        bundled = false,
     ),
 
     /**
-     * MeloTTS Chinese + English. Its smaller int8 model in the archive fails
-     * to load, so the full one is kept. Cantonese is written the same way as
-     * Mandarin, so the same voice speaks yue.
+     * MeloTTS Chinese + English: the bundled voice for both sides of the
+     * pair. Its smaller int8 model in the archive fails to load, so the full
+     * one is kept. Cantonese is written the same way as Mandarin, so the same
+     * voice speaks yue.
      */
-    MELO_ZH("vits-melo-tts-zh_en", "MeloTTS (Chinese)", "167 MB", setOf("zh", "yue"), bytes = 167_006_755);
+    MELO_ZH("vits-melo-tts-zh_en", "MeloTTS (Chinese + English)", "167 MB", setOf("zh", "yue", "en"), bytes = 167_006_755);
 
     val source get() = ModelSource("$BASE/$archive.tar.bz2", bytes, sha256)
 
@@ -60,10 +72,19 @@ enum class LocalVoice(
             bytes = 6_305_773,
             sha256 = "8b67ae549a465eee78f92ecb74644ad90c3c58ce65f19c68baf85878a10ef73a",
         )
-        /** The same dictionary inside the full build's APK. */
+        /** The same dictionary, as a separate download (it is no longer bundled). */
         const val ENGLISH_LEXICON_ASSET = "voices/lexicon-en-us.txt"
 
-        fun forLanguage(language: String): LocalVoice? = entries.firstOrNull { language in it.languages }
+        /**
+         * The voice that speaks [language] on a phone where [isInstalled] says
+         * what it holds: an installed download wins (Kitten, once fetched, is
+         * the nicer English), otherwise the bundled voice. Null when no local
+         * voice covers the language — the phone's own voice speaks those.
+         */
+        fun spokenFor(language: String, isInstalled: (LocalVoice) -> Boolean): LocalVoice? {
+            val candidates = entries.filter { language in it.languages }
+            return candidates.firstOrNull(isInstalled) ?: candidates.firstOrNull { it.bundled }
+        }
     }
 }
 

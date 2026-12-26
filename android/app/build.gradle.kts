@@ -263,15 +263,14 @@ val downloadBundledAsrModel by tasks.registering {
 
 // The on-device voices bundled in the full build (-PbundleModel=true) so the
 // APK can speak with no download at all; the lite build fetches them on first
-// use. MeloTTS speaks Chinese (and Cantonese via the yue->zh mapping); Kitten
-// speaks English, which the translate-to-English flow needs for its output.
-// Kept as the raw .tar.bz2 (noCompress below) so install() can stream them
-// through the same unpacker as a download.
+// use. MeloTTS reads Chinese, Cantonese (via the yue->zh mapping) and
+// English, so it covers both sides of the pair. Kitten — the tiny dedicated
+// English voice — is deliberately NOT bundled (proprietary): it stays in the
+// catalog as an optional download from Settings, with its dictionary fetched
+// alongside. Kept as the raw .tar.bz2 (noCompress below) so install() can
+// stream them through the same unpacker as a download.
 val bundledVoiceArchives = listOf(
     "vits-melo-tts-zh_en.tar.bz2",
-    "kitten-nano-en-v0_8-int8.tar.bz2",
-    // Kitten can't load without its dictionary, which its archive leaves out.
-    "lexicon-en-us.txt",
 )
 val downloadBundledVoices by tasks.registering {
     description = "Fetches the bundled voices into assets for offline speech."

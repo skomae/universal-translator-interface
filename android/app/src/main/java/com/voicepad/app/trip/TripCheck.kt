@@ -111,6 +111,11 @@ class TripCheck(
         caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }.getOrDefault(false)
 
+    /** The voice that speaks English on this phone: Kitten once its optional
+     *  download is on the phone, else the bundled MeloTTS. */
+    private fun englishVoice(): LocalVoice =
+        LocalVoice.spokenFor("en") { conversation.speech.isInstalled(it) } ?: LocalVoice.MELO_ZH
+
     /** Looks at what's on the phone, without loading or downloading anything. */
     fun refresh() {
         if (job?.isActive == true) return
@@ -144,7 +149,7 @@ class TripCheck(
             Item.TRANSLATE_OFFLINE to if (bergamot) Status.Present else Status.Failed("This build has no offline Chinese ↔ English translation. Install the full or zh-en APK."),
             Item.TRANSLATE_GOOGLE to present(googlePack, "30 MB"),
             Item.VOICE_CHINESE to present(conversation.speech.isInstalled(LocalVoice.MELO_ZH), LocalVoice.MELO_ZH.sizeLabel),
-            Item.VOICE_ENGLISH to present(conversation.speech.isInstalled(LocalVoice.KITTEN_EN), LocalVoice.KITTEN_EN.sizeLabel),
+            Item.VOICE_ENGLISH to present(conversation.speech.isInstalled(englishVoice()), englishVoice().sizeLabel),
             Item.SPEAKER_ID to if (!identify) Status.NotNeeded("Telling voices apart is off.") else present(SpeakerEmbedder.isInstalled(context), SpeakerEmbedder.SIZE_LABEL),
             Item.PINYIN to Status.Present,
             Item.LANGUAGE_ID to Status.Present,
@@ -216,7 +221,7 @@ class TripCheck(
                 }
                 Item.TRANSLATE_GOOGLE -> conversation.translatorForChecks.downloadPack("zh")
                 Item.VOICE_CHINESE -> conversation.speech.installNow(LocalVoice.MELO_ZH, progress)
-                Item.VOICE_ENGLISH -> conversation.speech.installNow(LocalVoice.KITTEN_EN, progress)
+                Item.VOICE_ENGLISH -> conversation.speech.installNow(englishVoice(), progress)
                 Item.SPEAKER_ID -> SpeakerEmbedder.installWhole(context, progress)
                 Item.VOICE_DETECTOR, Item.TRANSLATE_OFFLINE, Item.PINYIN, Item.LANGUAGE_ID -> Unit
             }
@@ -237,7 +242,7 @@ class TripCheck(
             Sample(resample(samples, rate), "said ${ZH_SENTENCE.length} characters")
         }
         val english = test(Item.VOICE_ENGLISH) {
-            val (samples, rate) = conversation.speech.synthesizeForTest(LocalVoice.KITTEN_EN, EN_SENTENCE)
+            val (samples, rate) = conversation.speech.synthesizeForTest(englishVoice(), EN_SENTENCE)
             Sample(resample(samples, rate), "said ${EN_SENTENCE.split(' ').size} words")
         }
         test(Item.SPEECH_CHINESE) { hear(chinese, wantChinese = true) { host.testEngine(EngineChoice.SENSE_VOICE, it).text } }

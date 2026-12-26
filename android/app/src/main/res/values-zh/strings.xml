@@ -178,7 +178,7 @@
     <string name="settings_auto_speak">朗读译文</string>
     <string name="settings_auto_speak_hint">说话人一停顿就朗读该句译文。期间麦克风会忽略手机自身的声音，所以请等它读完再说话。点按任一轮的喇叭图标可以重听。</string>
     <string name="settings_local_voices">使用本机语音</string>
-    <string name="settings_local_voices_hint">英语用 Kitten，普通话和粤语用 MeloTTS，均在本机运行，首次需要时下载。其他语言以及 Kitten 不认识的英文单词使用手机自带语音。每段音频都会保留，重播即时。</string>
+    <string name="settings_local_voices_hint">普通话、粤语和英语都由本机 MeloTTS 朗读，随应用解包或首次需要时下载。Kitten 是可选下载的英语小语音——下载后英语更好听。其他语言使用手机自带语音。每段音频都会保留，重播即时。</string>
     <string name="settings_voice_row">%1$s · %2$s</string>
 
     <string name="settings_layout">布局</string>

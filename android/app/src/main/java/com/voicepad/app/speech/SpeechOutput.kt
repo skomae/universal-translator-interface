@@ -278,7 +278,7 @@ class SpeechOutput(private val context: Context) {
     /** The local voice to use for [language], downloading it in the background the first time. */
     private fun localVoiceFor(language: String): LocalVoice? {
         if (!_state.value.useLocalVoices) return null
-        val voice = LocalVoice.forLanguage(language) ?: return null
+        val voice = LocalVoice.spokenFor(language, files::isInstalled) ?: return null
         if (files.isInstalled(voice)) return voice
         download(voice)
         return null // the phone's voice speaks until the download is done
@@ -514,7 +514,7 @@ class SpeechOutput(private val context: Context) {
         log("systemTtsEngines=${engines.size} ${engines.joinToString(", ") { it.serviceInfo.packageName }}")
         // What the activation decision picks per language, right now.
         for (language in listOf("en", "zh", "yue", "fr")) {
-            val voice = LocalVoice.forLanguage(language)
+            val voice = LocalVoice.spokenFor(language, files::isInstalled)
             val path = when {
                 !_state.value.useLocalVoices -> "system (local voices off)"
                 voice == null -> "system (no local voice for $language)"

@@ -177,7 +177,7 @@
     <string name="settings_auto_speak">Read translations aloud</string>
     <string name="settings_auto_speak_hint">Says each translation once its speaker pauses. The microphone ignores the phone\'s own voice meanwhile, so speak after it finishes. Tap the speaker icon on any turn to hear it again.</string>
     <string name="settings_local_voices">Use on-device voices</string>
-    <string name="settings_local_voices_hint">Kitten for English and MeloTTS for Mandarin and Cantonese, run on the phone and downloaded the first time they\'re needed. Other languages, and English words Kitten doesn\'t know, use the phone\'s own voice. Every clip is kept, so replaying is instant.</string>
+    <string name="settings_local_voices_hint">MeloTTS reads Mandarin, Cantonese and English on the phone, unpacked from the app or downloaded the first time it\'s needed. Kitten, a tiny English-only voice, is an optional download in this list — the nicer English, once it\'s on the phone. Other languages use the phone\'s own voice. Every clip is kept, so replaying is instant.</string>
     <string name="settings_voice_row">%1$s · %2$s</string>
 
     <string name="settings_layout">Layout</string>
