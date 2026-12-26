@@ -1131,8 +1131,10 @@ internal fun ControlStrip(
                         tint = if (settings.autoSpeak) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                // Show the conversation on Even Realities G1 glasses; dimmed while they're not connected.
-                IconButton(onClick = onToggleGlasses, modifier = Modifier.size(40.dp)) {
+                // Show the conversation on Even Realities G1 glasses; dimmed while they're not
+                // connected. Hidden entirely unless mirroring is switched on in settings, so the
+                // app looks and behaves as if the glasses didn't exist for everyone without one.
+                if (settings.glasses) IconButton(onClick = onToggleGlasses, modifier = Modifier.size(40.dp)) {
                     Icon(
                         Icons.Default.Subtitles,
                         contentDescription = when {
