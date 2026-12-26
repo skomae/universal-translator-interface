@@ -117,6 +117,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.mlkit.nl.translate.TranslateLanguage
 import com.voicepad.app.BuildConfig
+import com.voicepad.app.update.UpdateChecker
+import com.voicepad.app.update.UpdateDialogs
+import com.voicepad.app.update.rememberUpdateController
 import com.voicepad.app.R
 import com.voicepad.app.TranslatorHost
 import com.voicepad.app.TranslatorHost.EngineStatus
@@ -179,6 +182,9 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
     var hearing by remember { mutableStateOf<Turn?>(null) }
     var relabeling by remember { mutableStateOf<Turn?>(null) }
     val context = LocalContext.current
+    // GitHub releases: a quiet daily look, an offer when something newer exists.
+    val updater = rememberUpdateController()
+    LaunchedEffect(Unit) { updater.checkAutomatically() }
 
     // Turning the glasses on asks for Bluetooth first (Android 12 and later).
     val glassesPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
@@ -393,6 +399,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
             onSetNpu = host::setNpuEnabled,
             // Opening the two-phone sheet is the start: it joins the wait pool as it appears.
             onPairPhone = { showSettings = false; conversation.openBumpDialog(); showBump = true },
+            onCheckUpdates = updater::checkManually,
             onDismiss = { showSettings = false },
         )
     }
@@ -407,6 +414,7 @@ fun ConversationScreen(conversation: ConversationController, host: TranslatorHos
             onDismiss = { conversation.dismissBumpDialog(); showBump = false },
         )
     }
+    UpdateDialogs(updater)
     if (showModels) {
         SpeechModelSheet(
             selected = hostState.activeEngine,
@@ -1723,6 +1731,7 @@ private fun ConversationSettingsSheet(
     onOpenTripCheck: () -> Unit,
     onSetNpu: (Boolean) -> Unit,
     onPairPhone: () -> Unit,
+    onCheckUpdates: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val settings = state.settings
@@ -1829,6 +1838,7 @@ private fun ConversationSettingsSheet(
                 stringResource(R.string.settings_version, BuildConfig.VERSION_NAME),
                 style = MaterialTheme.typography.bodySmall, color = muted,
             )
+            UpdateCheckRow(onClick = onCheckUpdates)
             LinkRow(
                 icon = Icons.Default.Public,
                 title = stringResource(R.string.settings_github_title),
@@ -1847,6 +1857,35 @@ private fun ConversationSettingsSheet(
 
 private const val GITHUB_REPO_URL = "https://github.com/skomae/universal-translator-interface"
 private const val KOFI_URL = "https://ko-fi.com/stephenk25155"
+
+/** An About row that checks GitHub for a newer release on tap. */
+@Composable
+private fun UpdateCheckRow(onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+    ) {
+        Icon(Icons.Default.Download, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.settings_update_check))
+            Text(
+                UpdateChecker.RELEASES_PAGE.removePrefix("https://"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
 
 /** An About row that opens [url] in a browser. */
 @Composable
