@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
@@ -2232,6 +2234,13 @@ class ConversationController(
     /** Downloads the translation packs this mode needs in the background. */
     private var prepareJob: Job? = null
 
+    /** Whether the phone has any network that could reach the internet right now. */
+    private fun online(): Boolean = runCatching {
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return@runCatching false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(false)
+
     private fun prepareTranslation() {
         prepareJob?.cancel()
         val mode = settings.mode
@@ -2240,9 +2249,15 @@ class ConversationController(
         prepareJob = scope.launch {
             _state.update { it.copy(translation = Readiness.Preparing()) }
             try {
+                // AUTO with no network doesn't wait on Google's CDN: Chinese ↔ English
+                // keeps working through the bundled Bergamot, other pairs stay quiet until
+                // a connection shows up — the first turn that needs a pack tries again.
+                val offline = settings.translationEngine == TranslationEngine.AUTO && !online()
                 if (mode == ConversationMode.BUMP) {
                     // No pair to fetch: each arriving turn names its own language, and the
                     // pack for (that language → mine) is fetched by the turn that needs it.
+                } else if (offline) {
+                    // Nothing to fetch right now; see above.
                 } else if (mode == ConversationMode.UNIVERSAL) {
                     // Only their side's language is known; other sources download on first use.
                     translator.prepareEnglish(their)
