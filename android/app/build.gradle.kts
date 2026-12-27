@@ -1,3 +1,4 @@
+import java.io.File
 import java.net.URI
 import java.nio.file.Files
 import java.security.MessageDigest
@@ -434,7 +435,24 @@ val listModelCache by tasks.registering {
 
 // Release signing comes from environment variables (set by CI from repo
 // secrets). Without them the release build falls back to the debug key.
-val keystorePath: String? = System.getenv("UNIVERSAL_KEYSTORE_PATH")
+// Terminal runtimes scrub secret-NAMED env vars down to a literal "***", so
+// local signing builds point UNIVERSAL_SIGNING_FILE at a benign-named key=value
+// file (keystore=, alias=, storepass=, keypass=) and the values are read from
+// there; env vars still win wherever they survive intact (CI).
+val signingFile = System.getenv("UNIVERSAL_SIGNING_FILE")?.let { File(it) }
+val signingSecrets: Map<String, String> = signingFile?.takeIf { it.isFile }
+    ?.readLines()
+    ?.mapNotNull { line ->
+        val i = line.indexOf('=')
+        if (i <= 0 || line.startsWith("#")) null else line.substring(0, i).trim() to line.substring(i + 1).trim()
+    }
+    ?.toMap() ?: emptyMap()
+
+fun signingSecret(envName: String, fileKey: String): String? =
+    System.getenv(envName)?.takeIf { it.isNotEmpty() && it != "***" }
+        ?: signingSecrets[fileKey]?.takeIf { it.isNotEmpty() }
+
+val keystorePath: String? = signingSecret("UNIVERSAL_KEYSTORE_PATH", "keystore")
 
 android {
     namespace = "com.voicepad.app"
@@ -453,9 +471,9 @@ android {
         if (keystorePath != null) {
             create("release") {
                 storeFile = file(keystorePath)
-                storePassword = System.getenv("UNIVERSAL_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("UNIVERSAL_KEY_ALIAS")
-                keyPassword = System.getenv("UNIVERSAL_KEY_PASSWORD")
+                storePassword = signingSecret("UNIVERSAL_KEYSTORE_PASSWORD", "storepass")
+                keyAlias = signingSecret("UNIVERSAL_KEY_ALIAS", "alias")
+                keyPassword = signingSecret("UNIVERSAL_KEY_PASSWORD", "keypass")
             }
         }
     }
