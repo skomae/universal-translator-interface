@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Public
@@ -671,13 +673,14 @@ internal fun SubtitlePane(
     }
     val you = stringResource(R.string.subtitle_you)
     val them = stringResource(R.string.subtitle_them)
+    Box(modifier) {
     LazyColumn(
         state = listState,
         // Newest first in the list, laid out from the bottom up.
         reverseLayout = true,
         contentPadding = PaddingValues(start = 20.dp, top = 0.dp, end = 20.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
-        modifier = modifier,
+        modifier = Modifier.fillMaxSize(),
     ) {
         val newestFirst = all.asReversed()
         itemsIndexed(newestFirst, key = { _, turn -> turn.id }) { index, turn ->
@@ -692,6 +695,8 @@ internal fun SubtitlePane(
                 onLongPress = { onLongPress(turn) },
             )
         }
+    }
+    JumpToLatest(listState, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
     }
 }
 
@@ -945,12 +950,13 @@ internal fun TranscriptPane(
     LaunchedEffect(all.size, all.lastOrNull()?.text, all.lastOrNull()?.translation) {
         if (listState.firstVisibleItemIndex <= 1) listState.animateScrollToItem(0)
     }
+    Box(modifier) {
     LazyColumn(
         state = listState,
         reverseLayout = true,
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
-        modifier = modifier,
+        modifier = Modifier.fillMaxSize(),
     ) {
         val newestFirst = all.asReversed()
         items(newestFirst, key = { it.id }) { turn ->
@@ -1060,6 +1066,29 @@ internal fun TranscriptPane(
                 }
             }
         }
+    }
+    JumpToLatest(listState, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
+    }
+}
+
+/** A small floating pill, shown when the reader is scrolled back from the newest turn: tap it to fall back down to the live conversation. */
+@Composable
+internal fun JumpToLatest(listState: LazyListState, modifier: Modifier = Modifier) {
+    if (listState.firstVisibleItemIndex <= 1) return
+    val scope = rememberCoroutineScope()
+    Surface(
+        onClick = { scope.launch { listState.animateScrollToItem(0) } },
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
+        tonalElevation = 3.dp,
+        modifier = modifier.size(40.dp),
+    ) {
+        Icon(
+            Icons.Default.KeyboardArrowDown,
+            contentDescription = stringResource(R.string.jump_to_latest),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(9.dp),
+        )
     }
 }
 

@@ -280,6 +280,7 @@
     <string name="update_download_failed">下载失败：%1$s</string>
     <string name="update_install_failed">无法打开安装器，请使用下载页面。</string>
     <string name="update_ok">好</string>
+    <string name="jump_to_latest">回到最新</string>
 
     <!-- Model folder -->
     <string name="model_folder_not_set">未设置</string>

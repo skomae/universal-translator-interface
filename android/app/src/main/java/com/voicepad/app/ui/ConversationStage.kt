@@ -164,6 +164,7 @@ internal fun StagePane(
                         items(newestFirst, key = { it.id }) { HistoryTurn(it, language, textSize) }
                     }
                 }
+                JumpToLatest(listState, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
             }
         }
     }
