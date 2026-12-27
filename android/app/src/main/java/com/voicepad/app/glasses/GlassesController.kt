@@ -18,6 +18,10 @@ import kotlinx.coroutines.launch
 /** How long the last caption words stay on the glasses after the text goes blank. */
 private const val CAPTION_LINGER_MS = 5_000L
 
+/** How long the last conversation page survives without new words before going
+ *  blank — stale translations shouldn't ride the waveguide while the wearer walks. */
+private const val IDLE_BLANK_MS = 10_000L
+
 /**
  * Keeps a pair of Even Realities G1 glasses showing the conversation.
  *
@@ -41,6 +45,8 @@ class GlassesController(private val context: Context) {
     private var sent: List<String>? = null
     /** A pending clear held back so the last caption words linger a moment. */
     private var linger: Job? = null
+    /** The pending idle blank of a conversation page (follow mode). */
+    private var idleBlank: Job? = null
 
     /** Whether the app still needs permission to use Bluetooth. */
     fun needsPermission(): Boolean = !BasisGlassesLink.hasPermission(context)
@@ -71,10 +77,22 @@ class GlassesController(private val context: Context) {
                     if (!connected) {
                         // Whatever was on the glasses is gone with the link.
                         sent = null
+                        idleBlank?.cancel()
+                        idleBlank = null
                         return@collect
                     }
                     if (page == null || page == sent) return@collect
-                    if (link.show(page)) sent = page
+                    if (link.show(page)) {
+                        sent = page
+                        // Quiet for a moment → blank the page, so hours-old words
+                        // don't ride along while the wearer walks around.
+                        idleBlank?.cancel()
+                        idleBlank = scope.launch {
+                            delay(IDLE_BLANK_MS)
+                            val blank = List(page.size) { "" }
+                            if (link.show(blank)) sent = blank
+                        }
+                    }
                 }
         }
     }
@@ -134,6 +152,8 @@ class GlassesController(private val context: Context) {
         sent = null
         linger?.cancel()
         linger = null
+        idleBlank?.cancel()
+        idleBlank = null
         closing = scope.launch {
             link.clear()
             link.close()
