@@ -280,6 +280,7 @@
     <string name="update_install_failed">Couldn\'t open the installer — use the release page.</string>
     <string name="update_ok">OK</string>
     <string name="jump_to_latest">Back to latest</string>
+    <string name="settings_layout_fold_hint">On a foldable, the layout is remembered separately for the closed and the open phone — pick it in either state.</string>
 
     <!-- Model folder -->
     <string name="model_folder_not_set">Not set</string>

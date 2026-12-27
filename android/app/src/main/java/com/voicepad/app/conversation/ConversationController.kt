@@ -102,6 +102,10 @@ class ConversationController(
         /** Microphone channels to record; 1 tells voices apart by sound. */
         val channels: Int = 1,
         val layout: ConversationLayout = ConversationLayout.TRANSCRIPT,
+        /** Foldable: the layout remembered for the closed (cover-screen) state. */
+        val layoutFolded: ConversationLayout? = null,
+        /** Foldable: the layout remembered for the open (inner-screen) state. */
+        val layoutUnfolded: ConversationLayout? = null,
         /** Main text size in sp. */
         val textSize: Int = 34,
         /** With one channel, tell speakers apart by voice (downloads a small model). */
@@ -509,6 +513,8 @@ class ConversationController(
         channels = prefs.getInt("channels", 1),
         layout = prefs.getString("layout", null)?.let { runCatching { ConversationLayout.valueOf(it) }.getOrNull() }
             ?: ConversationLayout.TRANSCRIPT,
+        layoutFolded = prefs.getString("layoutFolded", null)?.let { runCatching { ConversationLayout.valueOf(it) }.getOrNull() },
+        layoutUnfolded = prefs.getString("layoutUnfolded", null)?.let { runCatching { ConversationLayout.valueOf(it) }.getOrNull() },
         textSize = prefs.getInt("textSize", 34),
         identifyVoices = prefs.getBoolean("identifyVoices", true),
         openOnUnfold = prefs.getBoolean("openOnUnfold", false),
@@ -538,6 +544,8 @@ class ConversationController(
         putString("mode", s.mode.name)
         putInt("channels", s.channels)
         putString("layout", s.layout.name)
+        putString("layoutFolded", s.layoutFolded?.name)
+        putString("layoutUnfolded", s.layoutUnfolded?.name)
         putInt("textSize", s.textSize)
         putBoolean("identifyVoices", s.identifyVoices)
         putBoolean("openOnUnfold", s.openOnUnfold)
@@ -705,7 +713,13 @@ class ConversationController(
         return next
     }
 
-    fun setLayout(layout: ConversationLayout) { changeSettings { it.copy(layout = layout) } }
+    /** Sets the layout, and on a foldable remembers it for whichever state the phone is in. */
+    fun setLayout(layout: ConversationLayout) {
+        changeSettings { s ->
+            if (_state.value.unfolded) s.copy(layout = layout, layoutUnfolded = layout)
+            else s.copy(layout = layout, layoutFolded = layout)
+        }
+    }
 
     fun setTextSize(size: Int) { changeSettings { it.copy(textSize = size.coerceIn(18, 96)) } }
 
@@ -1180,6 +1194,11 @@ class ConversationController(
         val previous = lastUnfolded
         lastUnfolded = unfolded
         if (_state.value.unfolded != unfolded || _state.value.fold != fold) _state.update { it.copy(unfolded = unfolded, fold = fold) }
+        // Each fold state remembers its own layout: land on the one for this state —
+        // on the first reading of a launch too, not only on a change. Slabs and fresh
+        // installs remember nothing per state, so this is a no-op for them.
+        val remembered = if (unfolded) settings.layoutUnfolded else settings.layoutFolded
+        if (remembered != null && remembered != settings.layout) setLayout(remembered)
         if (previous == null || previous == unfolded) return
         if (unfolded && settings.openOnUnfold && !_state.value.visible) open(byUnfold = true)
         if (!unfolded && openedByUnfold && _state.value.visible) close()

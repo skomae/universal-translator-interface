@@ -2269,6 +2269,10 @@ private fun LayoutSection(
         stringResource(layoutHint(state.layout)),
         style = MaterialTheme.typography.bodySmall, color = muted,
     )
+    Text(
+        stringResource(R.string.settings_layout_fold_hint),
+        style = MaterialTheme.typography.bodySmall, color = muted,
+    )
 }
 
 @StringRes
